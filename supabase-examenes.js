@@ -532,6 +532,7 @@
     preview: null, avisos: [], hoja: 0,       // hoja = sección de la vista previa que se está viendo (0 = la primera)
     ocupado: '', msg: '', err: '', confirmando: false,
     adminAbierto: false, eliminando: null,    // sección «Administrar exámenes»: ¿desplegada? y id de la materia por eliminar
+    admAviso: null,                           // mensaje junto a los botones de un examen de «Administrar exámenes»: { id, texto, error }
     admBorrador: {},                          // cambios SIN guardar de «Administrar exámenes» por id de materia: { abre, cierra, solo } (sobreviven a repintar la pestaña)
     asig: null                                // panel «Alumnos asignados» abierto: { materiaId, cargando, alumnos, elegidos, originales, grupo, buscar, guardando }
   };
@@ -934,6 +935,14 @@
     if (m.cierra_en && ahora >= new Date(m.cierra_en).getTime()) return 'Cerrado';
     return 'Abierto';
   }
+  // Mensaje junto a los botones del examen (el mensaje general sale hasta arriba de la pestaña y, con la
+  // lista larga, no se ve). Se quita solo a los 8 segundos.
+  var tAviso = null;
+  function avisoFila(m, texto, error) {
+    est.admAviso = { id: m.id, texto: texto, error: !!error };
+    clearTimeout(tAviso);
+    tAviso = setTimeout(function () { est.admAviso = null; pintar(); }, 8000);
+  }
   // Guarda cambios de UNA materia y repinta. "cambios" son columnas de la tabla materias.
   function guardarMateria(m, cambios, aviso) {
     est.ocupado = 'Guardando...'; est.err = ''; est.msg = ''; pintar();
@@ -943,9 +952,9 @@
         // Lo guardado ya no es un borrador.
         var b = est.admBorrador[m.id];
         if (b) { if ('abre_en' in cambios) delete b.abre; if ('cierra_en' in cambios) delete b.cierra; if ('solo_asignados' in cambios) delete b.solo; }
-        est.ocupado = ''; est.msg = aviso; pintar();
+        est.ocupado = ''; est.msg = aviso; avisoFila(m, aviso, false); pintar();
       })
-      .catch(function (e) { fallo(e, 'No se pudo guardar: '); });
+      .catch(function (e) { avisoFila(m, 'No se pudo guardar: ' + ((e && e.message) || e), true); fallo(e, 'No se pudo guardar: '); });
   }
   // Elimina una materia SIN resultados: antes se borran sus intentos y preguntas. Si ya tiene resultados
   // de alumnos NO se elimina (se perdería el vínculo del resultado con su examen): se pide desactivarla.
@@ -993,7 +1002,7 @@
     var a = est.asig; if (!a || a.guardando) return;
     var agregar = Object.keys(a.elegidos).filter(function (x) { return !a.originales[x]; });
     var quitar = Object.keys(a.originales).filter(function (x) { return !a.elegidos[x]; });
-    if (!agregar.length && !quitar.length) { est.msg = 'No hay cambios en las asignaciones de «' + m.nombre + '».'; est.err = ''; est.asig = null; pintar(); return; }
+    if (!agregar.length && !quitar.length) { est.msg = 'No hay cambios en las asignaciones de «' + m.nombre + '».'; est.err = ''; est.asig = null; avisoFila(m, est.msg, false); pintar(); return; }
     a.guardando = true; est.ocupado = 'Guardando asignaciones...'; est.err = ''; est.msg = ''; pintar();
     var id = Number(m.id), nombre = m.nombre;
     var paso1 = quitar.length
@@ -1006,8 +1015,9 @@
     }).then(function () {
       est.ocupado = ''; est.asig = null;
       est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s).';
+      avisoFila(m, est.msg, false);
       pintar();
-    }).catch(function (e) { a.guardando = false; fallo(e, 'No se pudieron guardar las asignaciones: '); });
+    }).catch(function (e) { a.guardando = false; avisoFila(m, 'No se pudieron guardar las asignaciones: ' + ((e && e.message) || e), true); fallo(e, 'No se pudieron guardar las asignaciones: '); });
   }
   function vistaAsignacion(m) {
     var a = est.asig;
@@ -1071,7 +1081,7 @@
     var acciones = [
       boton('Guardar fechas', '', function () {
         var a = deLocal(abre.value), c = deLocal(cierra.value);
-        if (a && c && new Date(c) <= new Date(a)) { est.err = 'El cierre de «' + m.nombre + '» debe ser posterior a la apertura.'; est.msg = ''; pintar(); return; }
+        if (a && c && new Date(c) <= new Date(a)) { est.err = 'El cierre de «' + m.nombre + '» debe ser posterior a la apertura.'; est.msg = ''; avisoFila(m, 'El cierre debe ser posterior a la apertura.', true); pintar(); return; }
         guardarMateria(m, { abre_en: a, cierra_en: c, solo_asignados: solo.checked }, 'Fechas de «' + m.nombre + '» guardadas.');
       }),
       boton('Quitar fechas', 'secondary', function () { guardarMateria(m, { abre_en: null, cierra_en: null }, '«' + m.nombre + '» quedó sin fechas de apertura ni cierre.'); }),
@@ -1097,6 +1107,9 @@
       h('div', { 'class': 'row' }, acciones)
     ];
     if (est.asig && String(est.asig.materiaId) === String(m.id)) partes.splice(3, 0, vistaAsignacion(m));
+    if (est.admAviso && String(est.admAviso.id) === String(m.id)) {
+      partes.push(h('p', { style: 'margin:8px 0 0;font-weight:600;color:' + (est.admAviso.error ? 'var(--falta)' : 'var(--presente)'), text: (est.admAviso.error ? '' : '✓ ') + est.admAviso.texto }));
+    }
     if (est.eliminando === m.id) {
       partes.push(h('p', { style: 'color:var(--falta);margin:8px 0 4px', text: '¿Eliminar «' + m.nombre + '»? Se borran sus preguntas. Si ya tiene resultados de alumnos no se elimina.' }));
       partes.push(h('div', { 'class': 'row' }, [

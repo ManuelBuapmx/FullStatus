@@ -142,6 +142,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-11-28 17:40 — Exámenes: mensaje de confirmación junto a los botones de cada examen
+
+- **Pedido:** al pulsar "Guardar fechas" (o "Guardar asignaciones") no se veía ningún mensaje y no quedaba claro si se había guardado.
+- **Causa:** el mensaje existía, pero se dibujaba hasta arriba de la pestaña Exámenes; con la lista de exámenes larga y la pantalla desplazada hacia abajo no se veía.
+- **Ahora (`supabase-examenes.js`):** el resultado también aparece junto a los botones del examen que se guardó ("✓ Fechas de «…» guardadas." en verde, o el error en rojo, incluida la validación de cierre anterior a la apertura) y desaparece solo a los 8 segundos. Aplica a Guardar fechas, Quitar fechas, Desactivar/Activar y Guardar asignaciones. El mensaje general de arriba se conserva. Estado nuevo: `est.admAviso`. No cambia datos ni claves.
+- **Probado** con jsdom (guardar bien, y la base sin aplicar el cambio). No se probó en Electron.
+
 ### 2026-11-28 17:30 — Fix: "Solo alumnos asignados" y las fechas se borraban al hacer clic
 
 - **Falla:** en "Administrar exámenes", si se marcaba "Solo alumnos asignados" (o se escribía una fecha) y se hacía clic en otra cosa —abrir la lista de alumnos, filtrar por grupo, marcar alumnos—, la casilla y las fechas volvían a su valor guardado. Cada clic repinta toda la pestaña y los campos se redibujaban con el valor de la base, sin recordar lo que aún no se había guardado.
