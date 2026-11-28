@@ -531,7 +531,8 @@
     texto: borrador.texto || '', modo: borrador.modo === 'agregar' ? 'agregar' : 'reemplazar',
     preview: null, avisos: [], hoja: 0,       // hoja = sección de la vista previa que se está viendo (0 = la primera)
     ocupado: '', msg: '', err: '', confirmando: false,
-    adminAbierto: false, eliminando: null     // sección «Administrar exámenes»: ¿desplegada? y id de la materia por eliminar
+    adminAbierto: false, eliminando: null,    // sección «Administrar exámenes»: ¿desplegada? y id de la materia por eliminar
+    asig: null                                // panel «Alumnos asignados» abierto: { materiaId, cargando, alumnos, elegidos, originales, grupo, buscar, guardando }
   };
   var raiz = null; // contenedor de esta pestaña; si ya no está en pantalla (cambió de pestaña) no se dibuja nada
   function guardarBorrador() {
@@ -958,6 +959,95 @@
       return refrescar();
     }).catch(function (e) { fallo(e, 'No se pudo eliminar: '); });
   }
+  // ---- Alumnos asignados a un examen (tabla `asignaciones`: matricula + materia_id) ----
+  // Solo tiene efecto cuando la materia tiene marcado «Solo alumnos asignados». Las asignaciones que ya
+  // existen se conservan tal cual (incluidas las fechas propias de cada alumno); solo se agregan o quitan
+  // las que cambian. Los alumnos dados de baja no se listan y sus asignaciones no se tocan.
+  var alumnosCache = null;
+  function sinAcentos(t) { return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function cargarAlumnos() {
+    if (alumnosCache) return Promise.resolve(alumnosCache);
+    return rest('alumnos?select=matricula,nombre,grupo,activo&activo=eq.true&order=grupo.asc,nombre.asc&limit=5000').then(function (f) { alumnosCache = f || []; return alumnosCache; });
+  }
+  function abrirAsignacion(m) {
+    est.asig = { materiaId: m.id, cargando: true, alumnos: [], elegidos: {}, originales: {}, grupo: '', buscar: '', guardando: false };
+    est.err = ''; est.msg = ''; pintar();
+    Promise.all([cargarAlumnos(), rest('asignaciones?select=matricula&materia_id=eq.' + Number(m.id) + '&limit=5000')]).then(function (r) {
+      var a = est.asig; if (!a || String(a.materiaId) !== String(m.id)) return;
+      a.alumnos = r[0] || [];
+      (r[1] || []).forEach(function (x) { a.elegidos[x.matricula] = true; a.originales[x.matricula] = true; });
+      a.cargando = false; pintar();
+    }).catch(function (e) { est.asig = null; fallo(e, 'No se pudieron cargar los alumnos: '); });
+  }
+  function listaIn(matriculas) {
+    return '(' + matriculas.map(function (x) { return encodeURIComponent('"' + String(x).replace(/"/g, '') + '"'); }).join(',') + ')';
+  }
+  function guardarAsignacion(m) {
+    var a = est.asig; if (!a || a.guardando) return;
+    var agregar = Object.keys(a.elegidos).filter(function (x) { return !a.originales[x]; });
+    var quitar = Object.keys(a.originales).filter(function (x) { return !a.elegidos[x]; });
+    if (!agregar.length && !quitar.length) { est.msg = 'No hay cambios en las asignaciones de «' + m.nombre + '».'; est.err = ''; est.asig = null; pintar(); return; }
+    a.guardando = true; est.ocupado = 'Guardando asignaciones...'; est.err = ''; est.msg = ''; pintar();
+    var id = Number(m.id), nombre = m.nombre;
+    var paso1 = quitar.length
+      ? escribirConfirmado(rest, 'asignaciones?select=matricula&materia_id=eq.' + id + '&matricula=in.' + listaIn(quitar), 'DELETE', undefined, quitar.length)
+      : Promise.resolve();
+    paso1.then(function () {
+      return agregar.length
+        ? escribirConfirmado(rest, 'asignaciones?select=matricula', 'POST', agregar.map(function (x) { return { matricula: x, materia_id: id }; }), agregar.length)
+        : null;
+    }).then(function () {
+      est.ocupado = ''; est.asig = null;
+      est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s).';
+      pintar();
+    }).catch(function (e) { a.guardando = false; fallo(e, 'No se pudieron guardar las asignaciones: '); });
+  }
+  function vistaAsignacion(m) {
+    var a = est.asig;
+    var caja = h('div', { style: 'margin:8px 0;padding:10px;border:1px solid var(--line, #cbd5e1);border-radius:8px' });
+    caja.appendChild(h('b', { text: 'Alumnos asignados a «' + m.nombre + '»' }));
+    if (a.cargando) { caja.appendChild(h('p', { 'class': 'helptext', text: 'Cargando alumnos...' })); return caja; }
+    if (!a.alumnos.length) { caja.appendChild(h('p', { 'class': 'empty', text: 'No hay alumnos activos en Supabase (tabla «alumnos»).' })); return caja; }
+    var grupos = [];
+    a.alumnos.forEach(function (x) { var g = x.grupo || '(sin grupo)'; if (grupos.indexOf(g) < 0) grupos.push(g); });
+    var selG = h('select', { id: 'asigGrupo' + m.id });
+    selG.appendChild(h('option', { value: '', text: 'Todos los grupos' }));
+    grupos.forEach(function (g) { selG.appendChild(h('option', { value: g, text: g })); });
+    selG.value = a.grupo; if (selG.selectedIndex < 0) selG.value = '';
+    selG.addEventListener('change', function () { a.grupo = selG.value; pintar(); });
+    var buscar = h('input', { type: 'text', id: 'asigBuscar' + m.id, placeholder: 'Buscar por nombre o matrícula', value: a.buscar });
+    buscar.addEventListener('change', function () { a.buscar = buscar.value; pintar(); });
+    var q = sinAcentos(a.buscar).trim();
+    var visibles = a.alumnos.filter(function (x) {
+      if (a.grupo && (x.grupo || '(sin grupo)') !== a.grupo) return false;
+      return !q || sinAcentos(x.nombre + ' ' + x.matricula).indexOf(q) >= 0;
+    });
+    var contador = h('span', { 'class': 'helptext', style: 'margin:0' });
+    function actualizaContador() { contador.textContent = 'Asignados: ' + Object.keys(a.elegidos).length + ' · Mostrando ' + visibles.length + ' de ' + a.alumnos.length; }
+    actualizaContador();
+    caja.appendChild(h('div', { 'class': 'row', style: 'align-items:flex-end;margin-top:8px' }, [
+      h('div', { 'class': 'field', style: 'margin-bottom:0;min-width:150px' }, [h('label', { 'for': 'asigGrupo' + m.id, text: 'Grupo' }), selG]),
+      h('div', { 'class': 'field', style: 'margin-bottom:0;flex:1;min-width:200px' }, [h('label', { 'for': 'asigBuscar' + m.id, text: 'Buscar' }), buscar]),
+      boton('Marcar los que se ven', 'secondary', function () { visibles.forEach(function (x) { a.elegidos[x.matricula] = true; }); pintar(); }),
+      boton('Quitar los que se ven', 'secondary', function () { visibles.forEach(function (x) { delete a.elegidos[x.matricula]; }); pintar(); })
+    ]));
+    var lista = h('div', { style: 'max-height:300px;overflow:auto;margin:10px 0;border:1px solid var(--line, #cbd5e1);border-radius:6px' });
+    visibles.forEach(function (x) {
+      var cb = h('input', { type: 'checkbox' }); cb.checked = !!a.elegidos[x.matricula];
+      cb.addEventListener('change', function () { if (cb.checked) a.elegidos[x.matricula] = true; else delete a.elegidos[x.matricula]; actualizaContador(); });
+      lista.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line, #e2e8f0);cursor:pointer' }, [
+        cb, h('span', { text: x.nombre + ' · ' + x.matricula + (x.grupo ? ' · ' + x.grupo : '') })
+      ]));
+    });
+    if (!visibles.length) lista.appendChild(h('p', { 'class': 'empty', text: 'Ningún alumno coincide con el filtro.' }));
+    caja.appendChild(lista);
+    caja.appendChild(h('div', { 'class': 'row', style: 'align-items:center' }, [
+      boton('Guardar asignaciones', '', function () { guardarAsignacion(m); }),
+      boton('Cerrar sin guardar', 'secondary', function () { est.asig = null; pintar(); }),
+      contador
+    ]));
+    return caja;
+  }
   function filaAdministrar(m) {
     var abre = h('input', { type: 'datetime-local', id: 'admAbre' + m.id, value: aLocal(m.abre_en) });
     var cierra = h('input', { type: 'datetime-local', id: 'admCierra' + m.id, value: aLocal(m.cierra_en) });
@@ -983,8 +1073,15 @@
         h('div', { 'class': 'field' }, [h('label', { 'for': 'admCierra' + m.id, text: 'Cierre' }), cierra]),
         h('div', { 'class': 'field' }, [h('label', { 'for': 'admSolo' + m.id, text: 'Solo alumnos asignados' }), solo])
       ]),
+      h('div', { 'class': 'row', style: 'align-items:center' }, [
+        boton(est.asig && String(est.asig.materiaId) === String(m.id) ? 'Cerrar alumnos asignados' : 'Elegir alumnos asignados', 'secondary', function () {
+          if (est.asig && String(est.asig.materiaId) === String(m.id)) { est.asig = null; pintar(); } else abrirAsignacion(m);
+        }),
+        h('span', { 'class': 'helptext', style: 'margin:0', text: m.solo_asignados ? 'Solo los alumnos asignados ven este examen.' : 'Para que la asignación tenga efecto, marca «Solo alumnos asignados» y pulsa «Guardar fechas».' })
+      ]),
       h('div', { 'class': 'row' }, acciones)
     ];
+    if (est.asig && String(est.asig.materiaId) === String(m.id)) partes.splice(3, 0, vistaAsignacion(m));
     if (est.eliminando === m.id) {
       partes.push(h('p', { style: 'color:var(--falta);margin:8px 0 4px', text: '¿Eliminar «' + m.nombre + '»? Se borran sus preguntas. Si ya tiene resultados de alumnos no se elimina.' }));
       partes.push(h('div', { 'class': 'row' }, [

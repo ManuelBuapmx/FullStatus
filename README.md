@@ -142,6 +142,14 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-11-28 17:27 — Exámenes: elegir los alumnos asignados a cada examen
+
+- **Pedido:** en "Administrar exámenes" existía la casilla "Solo alumnos asignados" pero no había forma de elegir *qué* alumnos. Las asignaciones solo se podían hacer en otro panel de administración.
+- **Nuevo (`supabase-examenes.js`):** cada examen de "Administrar exámenes" tiene el botón **"Elegir alumnos asignados"**. Abre una lista con todos los alumnos activos de Supabase (tabla `alumnos`), con filtro por grupo, búsqueda por nombre o matrícula (sin distinguir acentos), "Marcar los que se ven" / "Quitar los que se ven" y contador. "Guardar asignaciones" agrega y quita solo lo que cambió en la tabla `asignaciones` (`matricula` + `materia_id`, única por pareja).
+- **Detalles:** las asignaciones que ya existen se conservan tal cual (incluidas las fechas propias `abre_en`/`cierra_en` de cada alumno); los alumnos dados de baja no se listan y sus asignaciones no se tocan. La asignación solo tiene efecto si el examen tiene marcado "Solo alumnos asignados" y se pulsó "Guardar fechas"; la pantalla lo avisa. No se editan las fechas por alumno desde aquí (pendiente).
+- **Base de datos:** sin cambios. Las políticas RLS de `asignaciones` y `alumnos` ya permiten leer, insertar y borrar a la cuenta de administrador.
+- **Probado** con jsdom y una base simulada (abrir, filtrar por grupo, buscar con acentos, marcar, quitar y guardar: 1 borrado y 2 altas). **No se probó contra Supabase real ni en Electron.**
+
 ### 2026-11-26 22:55 — Historial: remedial por faltas según el número de unidades
 
 - **Pedido:** en la pestaña Historial, marcar a los alumnos que van a remedial por faltas: grupo con **4 unidades** → **3 faltas o más**; con **3 unidades** → **4 o más**; con **2 unidades** → **5 o más**.
@@ -436,6 +444,8 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 - Los grupos nuevos generan su pestaña clonando la hoja "Plantilla".
 
 ## Pendientes conocidos
+
+- Exámenes asignados: no hay edición de las fechas propias por alumno (`abre_en`/`cierra_en` de `asignaciones`) desde FullStatus; hoy se conservan las que ya existan.
 
 - Extraordinarios por unidades reprobadas: el alumno presentaría de golpe un examen por cada unidad reprobada y la calificación sería el promedio (con tope de 8). Hoy el sistema los trata como una cadena Extraordinario 1 → 2 → 3 por unidad. Pendiente de confirmar si el promedio reemplaza la calificación final de la materia; requiere cambios en `publicar_etapas` (Supabase).
 
