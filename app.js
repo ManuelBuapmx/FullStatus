@@ -262,7 +262,34 @@
     }catch(error){ console.error("No se pudo restaurar la plantilla local", error); }
   }
 
+  // PRISMAL MESH (19/nov/2026): corrección de nombres del grupo 7A (INGLÉS VI, Unidad 1) para que
+  // coincidan con el acta oficial de Servicios Escolares. En Supabase ya se corrigieron; aquí se
+  // corrigen también en el roster local de FullStatus, comparando por el nombre VIEJO exacto (no
+  // por matrícula, que esta app no guarda), así que solo toca a quien siga teniendo el nombre viejo
+  // y nunca pisa un nombre que el profesor ya haya corregido a mano. Se aplica a toda entrada cuyo
+  // grupo base sea "7A" (incluye materias separadas con «Agregar otra materia a este grupo»).
+  var CORRECCIONES_NOMBRE_7A = {
+    "Angel Yael Cadena Ortega": "CADENA ORTEGA ANGEL YAEL",
+    "Miron Cesar Paulo": "MIRON HERNANDEZ PAULO CESAR",
+    "Rojas Robles Ivan": "ROJAS ROBLES IVAN ISRAEL",
+    "Rocete Gordillo Luis Brayan": "ROSETE GORDILLO LUIS BRAYAN",
+    "Sanchez Guitierrez Eduardo": "SANCHEZ GUTIERREZ EDUARDO",
+    "Torres Baes David": "TORRES BAEZ DAVID"
+  };
+  function corregirNombres7A(estado){
+    var cambio = false;
+    (estado.grupos || []).forEach(function(g){
+      if((g.grupoBase || g.nombre) !== "7A") return;
+      (g.estudiantes || []).forEach(function(e){
+        var correcto = CORRECCIONES_NOMBRE_7A[e.nombre];
+        if(correcto && e.nombre !== correcto){ e.nombre = correcto; cambio = true; }
+      });
+    });
+    return cambio;
+  }
+
   var state = loadState();
+  if(corregirNombres7A(state)) saveState();
   var currentTab = "pasar";
   var pasarFecha = todayISO();
   var pasarIndex = null;
