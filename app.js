@@ -284,12 +284,32 @@
         var correcto = CORRECCIONES_NOMBRE_7A[e.nombre];
         if(correcto && e.nombre !== correcto){ e.nombre = correcto; cambio = true; }
       });
+      // SÁNCHEZ NORATO JOSÉ ÁNGEL (24324062) ya existe en Supabase con este grupo, pero faltaba en el
+      // roster local: se agrega una sola vez, si nadie con ese nombre (con o sin acentos) está ya.
+      var yaEsta = (g.estudiantes || []).some(function(e){
+        return e.nombre.toUpperCase().replace(/[ÁÉÍÓÚ]/g, function(c){ return {"Á":"A","É":"E","Í":"I","Ó":"O","Ú":"U"}[c]; }) === "SANCHEZ NORATO JOSE ANGEL";
+      });
+      if(!yaEsta){ g.estudiantes.push({id: uid(), nombre: "SANCHEZ NORATO JOSE ANGEL"}); cambio = true; }
+    });
+    return cambio;
+  }
+  // PRISMAL MESH (19/nov/2026): unifica TODOS los nombres del roster local a MAYÚSCULAS, como en el
+  // acta oficial y en Supabase (donde ya se unificaron). Solo cambia la escritura, nunca el contenido.
+  function ponerNombresEnMayusculas(estado){
+    var cambio = false;
+    (estado.grupos || []).forEach(function(g){
+      (g.estudiantes || []).forEach(function(e){
+        var may = e.nombre.toUpperCase();
+        if(e.nombre !== may){ e.nombre = may; cambio = true; }
+      });
     });
     return cambio;
   }
 
   var state = loadState();
-  if(corregirNombres7A(state)) saveState();
+  var _cambioNombres = corregirNombres7A(state);
+  if(ponerNombresEnMayusculas(state)) _cambioNombres = true;
+  if(_cambioNombres) saveState();
   var currentTab = "pasar";
   var pasarFecha = todayISO();
   var pasarIndex = null;
@@ -3585,7 +3605,7 @@
     var btnAgregarEstudiante = document.getElementById("btnAgregarEstudiante");
     if(btnAgregarEstudiante) btnAgregarEstudiante.addEventListener("click", function(){
       var input = document.getElementById("inputNuevoEstudiante");
-      var nombre = input.value.trim();
+      var nombre = input.value.trim().toUpperCase();
       if(!nombre) return;
       grupoActivo().estudiantes.push({id: uid(), nombre: nombre});
       pasarIndex = null;
@@ -3600,7 +3620,7 @@
       var lineas = ta.value.split("\n").map(function(s){return s.trim();}).filter(Boolean);
       if(lineas.length === 0) return;
       var g = grupoActivo();
-      lineas.forEach(function(nombre){ g.estudiantes.push({id: uid(), nombre: nombre}); });
+      lineas.forEach(function(nombre){ g.estudiantes.push({id: uid(), nombre: nombre.toUpperCase()}); });
       ta.value = ""; pasarIndex = null;
       saveState(); render();
       showToast(lineas.length + " estudiante(s) agregado(s).");
