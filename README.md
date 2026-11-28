@@ -142,6 +142,12 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-11-28 17:30 — Fix: "Solo alumnos asignados" y las fechas se borraban al hacer clic
+
+- **Falla:** en "Administrar exámenes", si se marcaba "Solo alumnos asignados" (o se escribía una fecha) y se hacía clic en otra cosa —abrir la lista de alumnos, filtrar por grupo, marcar alumnos—, la casilla y las fechas volvían a su valor guardado. Cada clic repinta toda la pestaña y los campos se redibujaban con el valor de la base, sin recordar lo que aún no se había guardado.
+- **Corrección (`supabase-examenes.js`):** lo que se cambia y todavía no se guarda se conserva en `est.admBorrador` (por id de examen: `abre`, `cierra`, `solo`) y se usa al repintar. Se limpia al guardar ("Guardar fechas" o "Quitar fechas"). No cambia datos en Supabase ni claves de almacenamiento.
+- **Probado** con jsdom (marcar la casilla y escribir apertura, abrir la lista de alumnos, filtrar, marcar y guardar: los valores se mantienen y se guardan en un solo PATCH). No se probó en Electron.
+
 ### 2026-11-28 17:27 — Exámenes: elegir los alumnos asignados a cada examen
 
 - **Pedido:** en "Administrar exámenes" existía la casilla "Solo alumnos asignados" pero no había forma de elegir *qué* alumnos. Las asignaciones solo se podían hacer en otro panel de administración.

@@ -532,6 +532,7 @@
     preview: null, avisos: [], hoja: 0,       // hoja = sección de la vista previa que se está viendo (0 = la primera)
     ocupado: '', msg: '', err: '', confirmando: false,
     adminAbierto: false, eliminando: null,    // sección «Administrar exámenes»: ¿desplegada? y id de la materia por eliminar
+    admBorrador: {},                          // cambios SIN guardar de «Administrar exámenes» por id de materia: { abre, cierra, solo } (sobreviven a repintar la pestaña)
     asig: null                                // panel «Alumnos asignados» abierto: { materiaId, cargando, alumnos, elegidos, originales, grupo, buscar, guardando }
   };
   var raiz = null; // contenedor de esta pestaña; si ya no está en pantalla (cambió de pestaña) no se dibuja nada
@@ -937,7 +938,13 @@
   function guardarMateria(m, cambios, aviso) {
     est.ocupado = 'Guardando...'; est.err = ''; est.msg = ''; pintar();
     return escribirConfirmado(rest, 'materias?select=id&id=eq.' + Number(m.id), 'PATCH', cambios, 1)
-      .then(function () { for (var k in cambios) m[k] = cambios[k]; est.ocupado = ''; est.msg = aviso; pintar(); })
+      .then(function () {
+        for (var k in cambios) m[k] = cambios[k];
+        // Lo guardado ya no es un borrador.
+        var b = est.admBorrador[m.id];
+        if (b) { if ('abre_en' in cambios) delete b.abre; if ('cierra_en' in cambios) delete b.cierra; if ('solo_asignados' in cambios) delete b.solo; }
+        est.ocupado = ''; est.msg = aviso; pintar();
+      })
       .catch(function (e) { fallo(e, 'No se pudo guardar: '); });
   }
   // Elimina una materia SIN resultados: antes se borran sus intentos y preguntas. Si ya tiene resultados
@@ -1049,9 +1056,17 @@
     return caja;
   }
   function filaAdministrar(m) {
-    var abre = h('input', { type: 'datetime-local', id: 'admAbre' + m.id, value: aLocal(m.abre_en) });
-    var cierra = h('input', { type: 'datetime-local', id: 'admCierra' + m.id, value: aLocal(m.cierra_en) });
-    var solo = h('input', { type: 'checkbox', id: 'admSolo' + m.id }); solo.checked = !!m.solo_asignados;
+    // Lo que el profesor cambió y todavía no guardó se conserva en est.admBorrador: cada repintado de la
+    // pestaña (abrir la lista de alumnos, filtrar, etc.) vuelve a dibujar estos campos y, sin esto, se perdían.
+    var bor = est.admBorrador[m.id] || (est.admBorrador[m.id] = {});
+    var abre = h('input', { type: 'datetime-local', id: 'admAbre' + m.id, value: bor.abre !== undefined ? bor.abre : aLocal(m.abre_en) });
+    var cierra = h('input', { type: 'datetime-local', id: 'admCierra' + m.id, value: bor.cierra !== undefined ? bor.cierra : aLocal(m.cierra_en) });
+    var solo = h('input', { type: 'checkbox', id: 'admSolo' + m.id }); solo.checked = bor.solo !== undefined ? bor.solo : !!m.solo_asignados;
+    abre.addEventListener('input', function () { bor.abre = abre.value; });
+    abre.addEventListener('change', function () { bor.abre = abre.value; });
+    cierra.addEventListener('input', function () { bor.cierra = cierra.value; });
+    cierra.addEventListener('change', function () { bor.cierra = cierra.value; });
+    solo.addEventListener('change', function () { bor.solo = solo.checked; });
     var estado = estadoDeMateria(m);
     var acciones = [
       boton('Guardar fechas', '', function () {
