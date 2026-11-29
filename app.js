@@ -2539,6 +2539,18 @@
     var n = parseInt(v, 10);
     return isFinite(n) && n >= 0 ? n : null;
   }
+  // «Aplicar desde la unidad N»: en un cuatrimestre normal el límite rige desde la unidad 1 (valor por omisión);
+  // si el grupo ya va en la última unidad, se puede poner N = última y las anteriores no se marcan por faltas.
+  function faltasDesdeUnidad(g){
+    var n = parseInt(califDatos[g.id] && califDatos[g.id]._faltasDesde, 10);
+    return isFinite(n) && n > 1 ? n : 1;
+  }
+  function numeroUnidadCalif(g, u){
+    var m = /unidad\s*(\d+)/i.exec(String(u && u.nombre || ""));
+    if(m) return parseInt(m[1], 10);
+    var i = unidadesDelGrupo(g).indexOf(u);
+    return i >= 0 ? i + 1 : 1;
+  }
   // Solo se muestran unidades: si no hay una elegida, se usa la que contiene el día de hoy o la primera.
   function unidadCalifActual(g){
     var unidades = unidadesDelGrupo(g);
@@ -2596,6 +2608,7 @@
       cuenta[col.campo] = c.modo === "escala" ? escala[col.campo].efectiva : masAlto;
     });
     var maxFaltas = maxFaltasGrupo(g);
+    var rigeFaltas = numeroUnidadCalif(g, unidad) >= faltasDesdeUnidad(g);
     var filas = g.estudiantes.map(function(e){
       var d = datos.alumnos[e.id] || {};
       var presentes = 0, retardos = 0, faltasInj = 0;
@@ -2618,9 +2631,9 @@
       // aplicarOficialesAutomatico (desde la nube) y se quita solo si el profesor escribe algo a mano en esa fila.
       var tieneOficial = !(d.oficial == null || String(d.oficial).trim() === "");
       if(tieneOficial) total = Math.max(0, Math.min(10, numCalif(d.oficial)));
-      return {estudiante:e, asist:asist, faltas:faltas, excedeFaltas:(maxFaltas != null && faltas > maxFaltas), total:Math.round(total * 100) / 100, oficial:tieneOficial, pts:{asist:ptsAsist, trab:pts.trab, partic:pts.partic, examen:pts.examen}};
+      return {estudiante:e, asist:asist, faltas:faltas, excedeFaltas:(rigeFaltas && maxFaltas != null && faltas > maxFaltas), total:Math.round(total * 100) / 100, oficial:tieneOficial, pts:{asist:ptsAsist, trab:pts.trab, partic:pts.partic, examen:pts.examen}};
     });
-    return {unidad:unidad, modeloId:modeloId, modelo:modelo, puntos:puntos, datos:datos, dias:dias, cfg:cfg, escala:escala, cuenta:cuenta, filas:filas, maxFaltas:maxFaltas};
+    return {unidad:unidad, modeloId:modeloId, modelo:modelo, puntos:puntos, datos:datos, dias:dias, cfg:cfg, escala:escala, cuenta:cuenta, filas:filas, maxFaltas:maxFaltas, rigeFaltas:rigeFaltas};
   }
   // Calificación mínima para aprobar según el modelo del grupo: con menos de esto está reprobado.
   var CALIF_MINIMA = {nuevo:7, anterior:8};
@@ -2652,7 +2665,7 @@
           var enEscala = function(campo){ return r.cfg[campo].modo === "escala"; };
           alumnos[i].unidades.push({
             nombre: u.nombre || "",
-            faltas: f.faltas,
+            faltas: r.rigeFaltas ? f.faltas : null, // sin faltas = el servidor no marca «reprobado por faltas» en esa unidad
             asistencias: r2(f.pts.asist), actividades: r2(f.pts.trab), participaciones: r2(f.pts.partic),
             examen: (vacio(d.examen) && !f.oficial) ? null : r2(f.pts.examen),
             extra: f.oficial ? r2(f.total - (f.pts.asist + f.pts.trab + f.pts.partic + f.pts.examen)) : r2(numExtra(d.extra)),
@@ -3115,6 +3128,12 @@
     html += '<option value="" '+(r.maxFaltas == null ? "selected" : "")+'>Sin límite</option>';
     for(var mf = 1; mf <= 40; mf++){ html += '<option value="'+mf+'" '+(r.maxFaltas === mf ? "selected" : "")+'>'+mf+'</option>'; }
     html += '</select></div>';
+    var nUnid = unidadesDelGrupo(g).length;
+    if(r.maxFaltas != null && nUnid > 1){
+      html += '<div class="field" style="margin-bottom:0;" title="Normalmente el límite rige desde la unidad 1. Si el cuatrimestre ya va en su última unidad, elige esa para no marcar las anteriores."><label for="selFaltasDesde">Límite rige desde</label><select id="selFaltasDesde">';
+      for(var fd = 1; fd <= nUnid; fd++){ html += '<option value="'+fd+'" '+(faltasDesdeUnidad(g) === fd ? "selected" : "")+'>Unidad '+fd+'</option>'; }
+      html += '</select></div>';
+    }
     html += '<button class="btn" id="btnPublicarCalif" title="Publica las calificaciones de este grupo en Supabase (app del alumno)">☁ Publicar calificaciones</button>';
     html += '<button class="btn secondary" id="btnPdfCalif">Generar PDF</button>';
     html += '<button class="btn secondary" id="btnCopiarCalif">Copiar para pegar en Excel</button>';
@@ -3437,6 +3456,13 @@
       var g = grupoActivo(); if(!g) return;
       if(!califDatos[g.id]) califDatos[g.id] = {};
       if(selMaxFaltas.value === "") delete califDatos[g.id]._maxFaltas; else califDatos[g.id]._maxFaltas = parseInt(selMaxFaltas.value, 10);
+      guardarCalificaciones(); render();
+    });
+    var selFaltasDesde = document.getElementById("selFaltasDesde");
+    if(selFaltasDesde) selFaltasDesde.addEventListener("change", function(){
+      var g = grupoActivo(); if(!g) return;
+      if(!califDatos[g.id]) califDatos[g.id] = {};
+      califDatos[g.id]._faltasDesde = parseInt(selFaltasDesde.value, 10);
       guardarCalificaciones(); render();
     });
     var btnPdfCalif = document.getElementById("btnPdfCalif");
