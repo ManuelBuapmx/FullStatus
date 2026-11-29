@@ -3056,6 +3056,40 @@
       })}]
     }]};
   }
+  // Calificación de extraordinario POR MATERIA (la calcula Supabase): 1 remedial reprobado → ese extraordinario; 2 o más →
+  // promedio de sus extraordinarios (hacia abajo); con pendientes → 0 y leyenda; examen cerrado sin presentar cuenta 0.
+  var extGrupo = {};   // grupo.id → {filas, cargando, intentado, error}
+  function cargarExtGrupo(g){
+    var api = window.FullStatusSupabase;
+    var est = extGrupo[g.id] = extGrupo[g.id] || {};
+    if(!api || !api.rpc || !navigator.onLine){ est.error = "Sin conexión o sin sesión de Supabase."; est.intentado = true; return; }
+    est.cargando = true; est.error = ""; est.intentado = true;
+    api.rpc("extraordinarios_grupo", {p_grupo: g.grupoBase || g.nombre || "", p_materia: g.materia || ""}).then(function(d){
+      if(d && d.sinSesion){ est.error = "Inicia sesión en «☁ Alumnos» para consultar."; est.filas = null; }
+      else est.filas = Array.isArray(d) ? d : [];
+    }).catch(function(e){ est.error = e.message || String(e); }).then(function(){ est.cargando = false; render(); });
+  }
+  function htmlExtraordinarioResumen(g){
+    var est = extGrupo[g.id] = extGrupo[g.id] || {};
+    var h = '<div class="card compacta" style="margin-top:10px;"><h2>Calificación de extraordinario · '+esc(g.materia || g.nombre)+'</h2>';
+    h += '<p class="helptext" style="margin-top:0;">Alumnos que reprobaron algún remedial. Con 1 remedial reprobado cuenta ese extraordinario; con 2 o más, el promedio de sus extraordinarios (redondeado hacia abajo, máximo '+TOPE_REGULARIZACION+'). Con exámenes pendientes se muestra 0; si el examen cierra sin presentarse cuenta 0 en el promedio.</p>';
+    if(!est.intentado) setTimeout(function(){ cargarExtGrupo(g); render(); }, 0);
+    if(est.cargando || !est.intentado) return h + '<p class="empty">Consultando…</p></div>';
+    if(est.error) return h + '<p class="helptext" style="color:var(--falta);">'+esc(est.error)+'</p><button class="btn secondary" id="btnExtActualizar">Reintentar</button></div>';
+    if(!est.filas || !est.filas.length) return h + '<p class="empty">Ningún alumno tiene extraordinarios en juego.</p><button class="btn secondary" id="btnExtActualizar">Actualizar</button></div>';
+    h += '<div class="table-scroll"><table class="matriz calif"><thead><tr><th>Nombre</th><th>Unidades (remedial → extraordinario)</th><th>Calificación de extraordinario</th></tr></thead><tbody>';
+    est.filas.forEach(function(x){
+      var r = x.resumen || {};
+      var det = (r.unidades || []).map(function(u){
+        var ex = u.estado === "presentado" ? u.extraordinario : (u.estado === "cerrado_sin_presentar" ? "no presentó (0)" : "pendiente");
+        return 'U'+esc(u.unidad)+': '+esc(u.remedial)+' → '+esc(ex);
+      }).join('<br>');
+      var cal = r.pendiente ? '<b>0</b><div style="color:var(--falta);font-size:.7rem;font-weight:700;">'+esc(r.leyenda || "Exámenes extraordinarios pendientes")+'</div>' : '<b>'+esc(r.calificacion)+'</b>';
+      h += '<tr><td style="text-align:left;">'+esc(x.nombre)+'</td><td style="text-align:left;">'+det+'</td><td>'+cal+'</td></tr>';
+    });
+    h += '</tbody></table></div><button class="btn secondary" id="btnExtActualizar" style="margin-top:8px;">Actualizar</button></div>';
+    return h;
+  }
   function renderEtapaCalif(g, unidad, r, et, etapaId){
     var min = CALIF_MINIMA[r.modeloId];
     var idx = ETAPAS_CALIF.findIndex(function(x){ return x.id === etapaId; });
@@ -3082,6 +3116,7 @@
     h += '<p class="helptext" style="margin-top:6px;">Los alumnos que aprobaron ven su calificación de '+esc(etapa.nombre)+' en FullStatus Student; a los que no, se les muestra el siguiente examen con el botón inactivo hasta que lo abras.</p>';
     if(etapaPubMsg) h += '<p class="helptext" style="white-space:pre-line;">'+esc(etapaPubMsg)+'</p>';
     h += '</div>';
+    if(etapaId !== "remedial") h += htmlExtraordinarioResumen(g);
     return h;
   }
   function renderCalificaciones(){
@@ -3458,6 +3493,8 @@
       if(selMaxFaltas.value === "") delete califDatos[g.id]._maxFaltas; else califDatos[g.id]._maxFaltas = parseInt(selMaxFaltas.value, 10);
       guardarCalificaciones(); render();
     });
+    var btnExtActualizar = document.getElementById("btnExtActualizar");
+    if(btnExtActualizar) btnExtActualizar.addEventListener("click", function(){ var g = grupoActivo(); if(g){ cargarExtGrupo(g); render(); } });
     var selFaltasDesde = document.getElementById("selFaltasDesde");
     if(selFaltasDesde) selFaltasDesde.addEventListener("change", function(){
       var g = grupoActivo(); if(!g) return;
