@@ -2236,6 +2236,111 @@
     resCargando = false;
     render();
   }
+  // PRISMAL MESH: monitor en vivo (Resultados). Llama a la función de Supabase intentos_en_curso (solo administrador)
+  // cada 5 s y el contador de cada alumno corre cada segundo en la propia app. Solo vive mientras la pestaña está abierta.
+  var vivo = {filas: [], ts: 0, msg: "", cargando: false, timer: null, ultimaConsulta: 0};
+  function vivoPick(o, nombres){
+    for(var i = 0; i < nombres.length; i++){ if(o[nombres[i]] !== undefined && o[nombres[i]] !== null) return {k: nombres[i], v: o[nombres[i]]}; }
+    return null;
+  }
+  function vivoFecha(v){ var t = typeof v === "string" ? Date.parse(v) : NaN; return isNaN(t) ? null : t; }
+  function vivoMmSs(seg){
+    seg = Math.max(0, Math.round(seg));
+    var h = Math.floor(seg / 3600), m = Math.floor((seg % 3600) / 60), s = seg % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+  }
+  // Devuelve {transcurrido, restante} en segundos (null si el dato no viene) al instante "ahora".
+  function vivoTiempos(f, ahora){
+    var desdeConsulta = (ahora - vivo.ts) / 1000;
+    var t = null, r = null;
+    var ini = vivoPick(f, ["inicio", "iniciado_en", "inicio_en", "hora_inicio", "empezo_en", "started_at", "creado_en"]);
+    var tr = vivoPick(f, ["segundos_transcurridos", "transcurrido_seg", "transcurrido", "lleva_seg", "segundos_llevados"]);
+    var re = vivoPick(f, ["segundos_restantes", "restante_seg", "restante", "segundos_restante"]);
+    var fin = vivoPick(f, ["termina_en", "fin", "vence_en", "limite_en", "hora_fin", "deadline"]);
+    var lim = vivoPick(f, ["limite_segundos", "segundos_limite", "tiempo_limite_seg", "limite_min", "tiempo_limite_min", "minutos_limite", "limite_minutos", "limite", "tiempo_limite", "minutos", "duracion_min", "duracion"]);
+    var iniMs = ini ? vivoFecha(ini.v) : null;
+    if(iniMs !== null) t = (ahora - iniMs) / 1000;
+    else if(tr && !isNaN(Number(tr.v))) t = Number(tr.v) + desdeConsulta;
+    var finMs = fin ? vivoFecha(fin.v) : null;
+    if(finMs !== null) r = (finMs - ahora) / 1000;
+    else if(re && !isNaN(Number(re.v))) r = Number(re.v) - desdeConsulta;
+    else if(lim && !isNaN(Number(lim.v)) && t !== null) r = Number(lim.v) * (/seg/.test(lim.k) ? 1 : 60) - t;
+    if(t === null && r !== null && lim && !isNaN(Number(lim.v))) t = Number(lim.v) * (/seg/.test(lim.k) ? 1 : 60) - r;
+    return {transcurrido: t, restante: r};
+  }
+  function vivoAvance(f){
+    var rs = vivoPick(f, ["respondidas", "contestadas", "preguntas_respondidas", "preguntas_contestadas", "avance", "progreso", "respuestas"]);
+    var tt = vivoPick(f, ["total_preguntas", "preguntas_total", "total", "preguntas", "num_preguntas"]);
+    var n = rs ? (Array.isArray(rs.v) ? rs.v.length : rs.v) : null;
+    if(n === null) return "";
+    return tt && !isNaN(Number(tt.v)) ? n + " / " + tt.v : String(n);
+  }
+  function htmlVivo(){
+    var ahora = Date.now();
+    var html = '<div style="border:1px solid var(--border,#ccc);border-radius:8px;padding:10px 12px;margin-bottom:14px;">';
+    html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>🔴 En vivo: contestando ahora</b>';
+    html += '<span class="helptext" style="margin:0;">' + (vivo.ts ? vivo.filas.length + ' alumno(s) · actualizado ' + new Date(vivo.ts).toLocaleTimeString("es-MX") : 'consultando…') + '</span></div>';
+    if(vivo.msg) html += '<p class="helptext" style="color:var(--falta);margin:6px 0 0;">' + esc(vivo.msg) + '</p>';
+    else if(vivo.ts && vivo.filas.length === 0) html += '<p class="empty" style="margin:6px 0 0;">Nadie está contestando un examen en este momento.</p>';
+    else if(vivo.filas.length){
+      var conNombre = vivo.filas.some(function(f){ return vivoPick(f, ["nombre", "alumno", "nombre_alumno"]); });
+      if(!conNombre){
+        var claves = Object.keys(vivo.filas[0]);
+        html += '<div class="table-scroll"><table class="matriz"><thead><tr>' + claves.map(function(k){ return '<th>' + esc(k) + '</th>'; }).join("") + '</tr></thead><tbody>';
+        vivo.filas.forEach(function(f){ html += '<tr>' + claves.map(function(k){ var v = f[k]; return '<td>' + esc(v !== null && typeof v === "object" ? JSON.stringify(v) : String(v == null ? "" : v)) + '</td>'; }).join("") + '</tr>'; });
+        html += '</tbody></table></div>';
+      } else {
+        html += '<div class="table-scroll"><table class="matriz"><thead><tr><th>Alumno</th><th>Matrícula</th><th>Grupo</th><th>Examen</th><th>Lleva</th><th>Le queda</th><th>Respondidas</th></tr></thead><tbody>';
+        vivo.filas.forEach(function(f){
+          var nom = vivoPick(f, ["nombre", "alumno", "nombre_alumno"]), mat = vivoPick(f, ["matricula"]), gr = vivoPick(f, ["grupo"]);
+          var ex = vivoPick(f, ["materia", "materia_nombre", "examen", "tipo_examen"]);
+          var exTxt = ex ? ex.v : (f.materia_id != null ? (resDatos && resDatos.nombres[f.materia_id]) || "" : "");
+          var tm = vivoTiempos(f, ahora);
+          var rojo = tm.restante !== null && tm.restante <= 300;
+          html += '<tr><td title="' + esc(nom.v) + '">' + esc(nom.v) + '</td><td>' + esc(mat ? mat.v : "") + '</td><td>' + esc(gr ? gr.v : "") + '</td><td>' + esc(exTxt) + '</td>' +
+            '<td>' + (tm.transcurrido !== null ? vivoMmSs(tm.transcurrido) : "—") + '</td>' +
+            '<td' + (rojo ? ' style="color:var(--falta);font-weight:600;"' : '') + '>' + (tm.restante !== null ? vivoMmSs(tm.restante) : "—") + '</td>' +
+            '<td>' + esc(vivoAvance(f) || "—") + '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+      }
+    }
+    return html + '</div>';
+  }
+  function vivoPintar(){
+    var el = document.getElementById("resVivo");
+    if(el) el.innerHTML = htmlVivo();
+    return !!el;
+  }
+  async function vivoConsultar(){
+    if(vivo.cargando) return;
+    vivo.cargando = true;
+    try{
+      var api = window.FullStatusSupabase;
+      if(!api || !api.rpc) throw new Error("Falta cargar supabase-asistencias.js.");
+      var d = await api.rpc("intentos_en_curso", {});
+      if(d && d.sinSesion) throw new Error("Inicia sesión en ☁ Alumnos (administrador) para ver quién está contestando.");
+      if(d && !Array.isArray(d)) d = d.intentos || d.filas || d.data || d.alumnos || [];
+      vivo.filas = (Array.isArray(d) ? d : []).filter(function(x){ return x && typeof x === "object"; });
+      vivo.ts = Date.now(); vivo.msg = "";
+    }catch(err){
+      vivo.msg = err.message || "No se pudo consultar quién está contestando.";
+      vivo.ts = vivo.ts || Date.now();
+    }
+    vivo.cargando = false;
+    vivo.ultimaConsulta = Date.now();
+    vivoPintar();
+  }
+  function vivoIniciar(){
+    if(vivo.timer) return;
+    setTimeout(vivoConsultar, 0);
+    vivo.timer = setInterval(function(){
+      // Si se salió de la pestaña Resultados el panel ya no existe: se detiene solo.
+      if(currentTab !== "resultados" || !document.getElementById("resVivo")){ clearInterval(vivo.timer); vivo.timer = null; return; }
+      if(!navigator.onLine) return;
+      if(Date.now() - vivo.ultimaConsulta >= 5000) vivoConsultar(); else vivoPintar();
+    }, 1000);
+  }
 // Solo se muestran resultados de los grupos de la escuela elegida.
   function normalizaGrupoRes(v){ return String(v == null ? "" : v).trim().replace(/\s+/g, " ").toLowerCase(); }
   function resEsDeEscuela(f){
@@ -2274,6 +2379,8 @@
     var grupos = [];
     resDatos.filas.forEach(function(f){ if(f.grupo && resEsDeEscuela(f) && grupos.indexOf(f.grupo) === -1) grupos.push(f.grupo); });
     grupos.sort();
+    html += '<div id="resVivo">' + htmlVivo() + '</div>';
+    vivoIniciar();
     html += '<div class="hist-toolbar">';
     html += '<div class="field" style="margin-bottom:0;"><label for="selResMateria">Tipo de examen</label><select id="selResMateria"><option value="">Todos los resultados</option>';
     // Solo los tipos de examen que tienen resultados en esta escuela.
