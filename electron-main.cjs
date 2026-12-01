@@ -19,12 +19,31 @@ function startLocalServer() {
     ".woff2": "font/woff2"
   };
 
+  // Solo se sirven los archivos de la interfaz: nada de .git, package.json, node_modules ni el resto de la carpeta.
+  const archivosPublicos = new Set([
+    "index.html", "styles.css", "app.js", "actualizador.js", "FullStatus.png", "FS.png",
+    "supabase-asistencias.js", "supabase-calificaciones.js", "supabase-examenes.js"
+  ]);
+  const carpetasPublicas = new Set(["vendor", "fonts"]);
+
   const server = http.createServer((request, response) => {
-    const requestedPath = decodeURIComponent((request.url || "/").split("?")[0]);
+    let requestedPath;
+    try {
+      requestedPath = decodeURIComponent((request.url || "/").split("?")[0]);
+    } catch (e) {
+      response.writeHead(400);
+      response.end("Bad request");
+      return;
+    }
     const relativePath = requestedPath === "/" ? "/index.html" : requestedPath;
+    const partes = relativePath.split("/").filter(Boolean);
+    const permitido = relativePath.indexOf("\0") === -1 && relativePath.indexOf("\\") === -1 && (
+      (partes.length === 1 && archivosPublicos.has(partes[0])) ||
+      (partes.length === 2 && carpetasPublicas.has(partes[0]) && partes[1] !== ".." && partes[1] !== ".")
+    );
     const filePath = path.resolve(ROOT, "." + relativePath);
 
-    if (!filePath.startsWith(ROOT + path.sep) && filePath !== ROOT) {
+    if (!permitido || !filePath.startsWith(ROOT + path.sep)) {
       response.writeHead(403);
       response.end("Forbidden");
       return;

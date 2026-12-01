@@ -28,7 +28,7 @@ Aplicación web de una sola página, en JavaScript puro (sin framework ni bundle
 
 | Destino | Cómo funciona |
 |---|---|
-| Windows (Electron) | `electron-main.cjs` levanta un servidor local interno en el puerto 5173 y abre una ventana apuntando a él (necesario para el inicio de sesión de Google). Sirve la carpeta raíz. Se empaqueta con electron-builder (target `nsis`). |
+| Windows (Electron) | `electron-main.cjs` levanta un servidor local interno en el puerto 5173 y abre una ventana apuntando a él (necesario para el inicio de sesión de Google). Sirve solo los archivos de la interfaz (los de `index.html`, `vendor/` y `fonts/`); cualquier otra ruta (`.git`, `package.json`, código del proceso principal, etc.) responde 403 y una URL mal formada responde 400. Se empaqueta con electron-builder (target `nsis`). |
 
 - **Archivo de lógica único:** `app.js` es una IIFE con todo el código; `index.html` solo contiene el esqueleto (cabecera, 6 pestañas, panel y toast) y `app.js` renderiza el resto.
 - **Pestañas:** `Grupos` (crear grupos, alumnos, cargar de Drive), `Pasar lista` (una tarjeta por alumno; segundo pase para convertir faltas en retardos), `Historial y exportar` (consultar, justificar, editar/eliminar/renombrar fechas, unidades y periodos, copiar al portapapeles, descargar xlsx, actualizar Drive), `Calificaciones` (tabla por grupo y unidad con la asistencia calculada sola; ver "Calificaciones") `Resultados` (lectura de los exámenes en Supabase, solo lectura) y `Exámenes` (subir exámenes por script a Supabase; ver "Exámenes").
@@ -479,7 +479,7 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 - Cargar desde Drive no avisa si hay cambios locales sin subir.
 - `actualizarHojaGoogle` (hojas de Google nativas) usa `Object.keys(state.asistencias[...])` en vez de `fechasDelGrupo` y `cargarGruposGoogle` no reinicia `fechasVacias`; el archivo real es `.xlsx`, así que casi no se ejecuta.
 - Las notas de justificantes (`cell.note`) no se mueven al compactar o eliminar columnas; se regeneran en la siguiente sincronización.
-- `electron-main.cjs`: `decodeURIComponent` sin `try/catch` y puerto 5173 fijo (si está ocupado, la app no carga y Google exige ese origen).
+- `electron-main.cjs`: el puerto 5173 es fijo (si está ocupado, la app no carga y Google exige ese origen) y no hay bloqueo de instancia única. (La URL mal formada con `decodeURIComponent` ya se responde con 400.)
 - `GOOGLE_SHEET_ID` fijo: `driveFileId` se guarda pero las funciones usan siempre la constante.
 - [index.html](index.html): comentario "CORREGIDO" de 17 líneas sobre Google Identity Services; reducirlo a una línea.
 - Dependencias: Electron fijado en `^37` (última 44).
