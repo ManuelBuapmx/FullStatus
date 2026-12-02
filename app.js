@@ -2175,7 +2175,7 @@
             var uploadDetail = await upload.text();
             throw new Error("No se pudo actualizar el Excel institucional (HTTP "+upload.status+"): "+uploadDetail.slice(0,160));
           }
-          try{ var subida = await upload.json(); if(subida && subida.version) localStorage.setItem(DRIVE_VERSION_KEY, String(subida.version)); }catch(e){}
+          try{ var subida = await upload.json(); if(subida && subida.version) localStorage.setItem(DRIVE_VERSION_KEY, String(subida.version)); }catch(e){}
 
           // La subida a Drive tuvo éxito, así que la copia local en IndexedDB
           // debe quedar igual a lo que ya está en Drive. Sin esto, al reiniciar
