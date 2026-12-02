@@ -47,6 +47,9 @@
   const ESPERA_ANALISIS_MS = 10000;                       // tope para el análisis aislado del script
   const TIPOS_EXAMEN = ['Ordinario', 'Remedial', 'Extraordinario 1', 'Extraordinario 2', 'Extraordinario 3'];
   const MAX_UNIDADES = 5;                                 // unidades que ofrece la lista (1 a 5)
+  // Versiones de un mismo examen (misma unidad y tipo). La «A» es la de siempre y no agrega nada al nombre;
+  // las demás van al final: «INGLÉS VI · Unidad 1 · Remedial · Versión B». Cada versión es su propia fila en `materias`.
+  const VERSIONES = ['A', 'B', 'C', 'D', 'E', 'F'];
 
   // =========================================================================
   // 1) LIMPIEZA Y CORRECCIÓN DEL SCRIPT PEGADO (portado de admin.html)
@@ -526,6 +529,9 @@
     materiaNombre: borrador.materiaNombre || '',   // materia elegida en la lista (inglés de los grupos o Ética)
     unidad: (Number(borrador.unidad) >= 1 && Number(borrador.unidad) <= MAX_UNIDADES) ? String(Number(borrador.unidad)) : '1',
     tipo: TIPOS_EXAMEN.indexOf(borrador.tipo) >= 0 ? borrador.tipo : 'Ordinario',
+    version: VERSIONES.indexOf(borrador.version) >= 0 ? borrador.version : 'A',
+    sub: 'subir',                             // sub-pestaña visible: 'subir' (pasos 1-4) o 'admin' (administrar)
+    admEditando: {},                          // ids de materias con sus controles desplegados en «Administrar»
     materiaId: '',                            // id de la materia DESTINO en Supabase ('' si todavía no existe)
     existentes: null,                         // preguntas de la materia destino (id, orden, activa, texto, seccion)
     texto: borrador.texto || '', modo: borrador.modo === 'agregar' ? 'agregar' : 'reemplazar',
@@ -538,7 +544,7 @@
   };
   var raiz = null; // contenedor de esta pestaña; si ya no está en pantalla (cambió de pestaña) no se dibuja nada
   function guardarBorrador() {
-    try { localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({ texto: est.texto, materiaNombre: est.materiaNombre, unidad: est.unidad, tipo: est.tipo, modo: est.modo })); } catch (e) { /* sin espacio: no es grave */ }
+    try { localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({ texto: est.texto, materiaNombre: est.materiaNombre, unidad: est.unidad, tipo: est.tipo, version: est.version, modo: est.modo })); } catch (e) { /* sin espacio: no es grave */ }
   }
 
   function sesionApi() { return window.FullStatusSupabase; }
@@ -616,7 +622,18 @@
   // cada uno es su propia fila en `materias`: «INGLÉS VI · Unidad 1» (Ordinario), «INGLÉS VI · Unidad 1 · Remedial»,
   // «INGLÉS VI · Unidad 1 · Extraordinario 2»... Con ese nombre el servidor arma la cadena Ordinario → Remedial →
   // Extraordinarios por unidad (solo aparece el siguiente si el alumno reprueba la unidad).
-  function nombreDestino() { return est.materiaNombre + ' \u00b7 Unidad ' + est.unidad + (est.tipo === 'Ordinario' ? '' : ' \u00b7 ' + est.tipo); }
+  function nombreSinVersion() { return est.materiaNombre + ' \u00b7 Unidad ' + est.unidad + (est.tipo === 'Ordinario' ? '' : ' \u00b7 ' + est.tipo); }
+  function nombreDestino() { return nombreSinVersion() + (est.version === 'A' ? '' : ' \u00b7 Versi\u00f3n ' + est.version); }
+  // Versiones que ya existen en Supabase para esta materia, unidad y tipo (la «A» es el nombre sin sufijo).
+  function versionesExistentes() {
+    var base = clave(nombreSinVersion()), vs = [];
+    est.materias.forEach(function (m) {
+      var k = clave(m.nombre);
+      if (k === base) vs.push('A');
+      else if (k.indexOf(base + ' \u00b7 version ') === 0) vs.push(k.slice((base + ' \u00b7 version ').length).toUpperCase());
+    });
+    return vs.sort();
+  }
   function seccionDestino() { return 'Unidad ' + est.unidad; }
   function buscarDestino() {
     var k = clave(nombreDestino());
@@ -715,15 +732,22 @@
         info = '«' + nombreDestino() + '» tiene ' + est.existentes.length + ' pregunta(s); en la ' + sec + ': ' + deUnidad.length + ' (' + act + ' activa(s)).';
       }
     }
+    var vers = versionesExistentes();
+    var infoVers = vers.length ? 'Versiones que ya existen de este examen: ' + vers.join(', ') + '.' : '';
     return h('div', { 'class': 'card' }, [
-      h('h2', { text: 'Destino del examen' }),
-      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'La materia sale de la misma lista que ve FullStatus Student. Las preguntas se guardan en la unidad elegida. El tipo Ordinario usa la materia tal cual; Remedial y Extraordinario 1, 2 o 3 se guardan en una materia aparte «Materia · Tipo», para que cada examen tenga su propio horario y sus propios resultados.' }),
-      campoSelect('exaMateria', 'Materia', materiasDisponibles().map(function (m) {
-        var fila = est.materias.find(function (x) { return x.nombre === m; });
-        return { valor: m, texto: m + (fila && !fila.activa ? ' (desactivada)' : '') };
-      }), est.materiaNombre, function (v) { cambio('materiaNombre', v); }),
-      campoSelect('exaUnidad', 'Unidad', unidades, est.unidad, function (v) { cambio('unidad', v); }),
-      campoSelect('exaTipo', 'Tipo de examen', TIPOS_EXAMEN.map(function (t) { return { valor: t, texto: t }; }), est.tipo, function (v) { cambio('tipo', v); }),
+      h('h2', { text: '1 · Destino del examen' }),
+      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'La materia sale de la misma lista que ve FullStatus Student. Las preguntas se guardan en la unidad elegida. El tipo Ordinario usa la materia tal cual; Remedial y Extraordinario 1, 2 o 3 se guardan en una materia aparte «Materia · Tipo». Si necesitas varias versiones del mismo examen (A, B, C…), elige la versión: cada una se guarda aparte («… · Versión B») con su propio horario y resultados, y se reparte a los alumnos con «Solo alumnos asignados» en la pestaña Administrar. La versión A es el examen normal.' }),
+      h('div', { 'class': 'row', style: 'align-items:flex-end' }, [
+        campoSelect('exaMateria', 'Materia', materiasDisponibles().map(function (m) {
+          var fila = est.materias.find(function (x) { return x.nombre === m; });
+          return { valor: m, texto: m + (fila && !fila.activa ? ' (desactivada)' : '') };
+        }), est.materiaNombre, function (v) { cambio('materiaNombre', v); }),
+        campoSelect('exaUnidad', 'Unidad', unidades, est.unidad, function (v) { cambio('unidad', v); }),
+        campoSelect('exaTipo', 'Tipo de examen', TIPOS_EXAMEN.map(function (t) { return { valor: t, texto: t }; }), est.tipo, function (v) { cambio('tipo', v); }),
+        campoSelect('exaVersion', 'Versión', VERSIONES.map(function (v) { return { valor: v, texto: 'Versión ' + v + (v === 'A' ? ' (normal)' : '') }; }), est.version, function (v) { cambio('version', v); })
+      ]),
+      est.materiaNombre ? h('p', { style: 'margin:6px 0 0;font-weight:600', text: 'Se subirá a: «' + nombreDestino() + '»' }) : null,
+      infoVers ? h('p', { 'class': 'helptext', text: infoVers }) : null,
       aviso ? h('p', { style: 'color:var(--falta);font-weight:600', text: aviso }) : null,
       info ? h('p', { 'class': 'helptext', text: info }) : null
     ]);
@@ -743,7 +767,7 @@
     });
     analizar.disabled = !!est.ocupado;
     return h('div', { 'class': 'card' }, [
-      h('h2', { text: 'Script del examen' }),
+      h('h2', { text: '2 · Script del examen' }),
       h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Pega el script casi tal cual lo genera la IA. El título de cada FormApp.create(...) o encabezado de sección pasa a ser la sección de sus preguntas; el texto de ayuda del encabezado y los videos de YouTube son el contexto. Si algo no se puede leer, el análisis dice en qué línea.' }),
       area,
       h('div', { 'class': 'row', style: 'margin-top:10px' }, [analizar, boton('Vaciar', 'secondary', function () {
@@ -841,7 +865,7 @@
     });
     nav.appendChild(sig);
     return h('div', { 'class': 'card' }, [
-      h('h2', { text: lista.length + ' pregunta(s) leída(s) · ' + hojas.length + ' sección(es)' + (errores ? ' · ' + errores + ' con error' : '') }),
+      h('h2', { text: '3 · Vista previa: ' + lista.length + ' pregunta(s) leída(s) · ' + hojas.length + ' sección(es)' + (errores ? ' · ' + errores + ' con error' : '') }),
       est.avisos.length ? h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Correcciones automáticas: ' + est.avisos.join(' ') }) : null,
       nav,
       h('div', { style: 'font-weight:700;color:var(--brand-accent);margin:10px 0 0', text: 'Hoja ' + (est.hoja + 1) + ' de ' + hojas.length + (hoja.nombre ? ' · ' + etiqueta : ' · ' + unidad) + '  (' + hoja.preguntas.length + ' pregunta(s))' }),
@@ -874,7 +898,7 @@
     });
     subir.disabled = !puede;
     var partes = [
-      h('h2', { text: 'Subir a «' + nombreDestino() + '» · ' + seccionDestino() }),
+      h('h2', { text: '4 · Subir a «' + nombreDestino() + '» · ' + seccionDestino() }),
       h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Todas las preguntas se guardarán en la ' + seccionDestino() + ' (las secciones del script se conservan como pantallas separadas: «' + seccionDestino() + ' · título»).' }),
       activasDeLaUnidad() > 0 ? h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Esta unidad ya tiene ' + activasDeLaUnidad() + ' pregunta(s) activa(s). Elige qué hacer:' }) : null,
       activasDeLaUnidad() > 0 ? opcion('reemplazar', 'Reemplazar el examen de esta unidad (sus preguntas activas actuales se desactivan, no se borran; la numeración empieza en 1; las otras unidades no se tocan)') : null,
@@ -1066,6 +1090,26 @@
     return caja;
   }
   function filaAdministrar(m) {
+    var editando = !!est.admEditando[m.id] || (est.asig && String(est.asig.materiaId) === String(m.id)) || est.eliminando === m.id;
+    var estadoFila = estadoDeMateria(m);
+    var colorEstado = estadoFila === 'Abierto' ? 'var(--presente)' : estadoFila === 'Cerrado' ? 'var(--falta)' : 'var(--ink-soft)';
+    var cabecera = h('div', { style: 'display:grid;grid-template-columns:minmax(180px,2fr) 110px minmax(150px,1.3fr) minmax(150px,1.3fr) auto;gap:10px;align-items:center' }, [
+      h('b', { text: m.nombre }),
+      h('span', { style: 'font-weight:700;color:' + colorEstado, text: estadoFila }),
+      h('span', { 'class': 'helptext', style: 'margin:0', text: 'Abre: ' + textoFecha(m.abre_en) }),
+      h('span', { 'class': 'helptext', style: 'margin:0', text: 'Cierra: ' + textoFecha(m.cierra_en) }),
+      boton(editando ? 'Cerrar' : 'Editar', 'secondary', function () {
+        if (editando) { delete est.admEditando[m.id]; if (est.asig && String(est.asig.materiaId) === String(m.id)) est.asig = null; est.eliminando = null; }
+        else est.admEditando[m.id] = true;
+        pintar();
+      })
+    ]);
+    var avisoCompacto = (est.admAviso && String(est.admAviso.id) === String(m.id) && !editando)
+      ? h('p', { style: 'margin:6px 0 0;font-weight:600;color:' + (est.admAviso.error ? 'var(--falta)' : 'var(--presente)'), text: (est.admAviso.error ? '' : '✓ ') + est.admAviso.texto }) : null;
+    if (!editando) return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:8px 0' }, [cabecera, avisoCompacto]);
+    return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:8px 0;background:var(--accent-soft, transparent)' }, [cabecera, filaAdministrarDetalle(m)]);
+  }
+  function filaAdministrarDetalle(m) {
     // Lo que el profesor cambió y todavía no guardó se conserva en est.admBorrador: cada repintado de la
     // pestaña (abrir la lista de alumnos, filtrar, etc.) vuelve a dibujar estos campos y, sin esto, se perdían.
     var bor = est.admBorrador[m.id] || (est.admBorrador[m.id] = {});
@@ -1089,10 +1133,6 @@
       boton('Eliminar', 'secondary', function () { est.eliminando = m.id; pintar(); })
     ];
     var partes = [
-      h('div', { 'class': 'row', style: 'justify-content:space-between;align-items:center' }, [
-        h('b', { text: m.nombre }),
-        h('span', { 'class': 'helptext', style: 'margin:0', text: estado + ' · abre: ' + textoFecha(m.abre_en) + ' · cierra: ' + textoFecha(m.cierra_en) })
-      ]),
       h('div', { 'class': 'row' }, [
         h('div', { 'class': 'field' }, [h('label', { 'for': 'admAbre' + m.id, text: 'Apertura' }), abre]),
         h('div', { 'class': 'field' }, [h('label', { 'for': 'admCierra' + m.id, text: 'Cierre' }), cierra]),
@@ -1120,13 +1160,28 @@
     return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:10px 0' }, partes);
   }
   function vistaAdministrar() {
-    var det = h('details', { 'class': 'card' });
-    if (est.adminAbierto) det.setAttribute('open', '');
-    det.addEventListener('toggle', function () { est.adminAbierto = det.open; });
-    det.appendChild(h('summary', { style: 'cursor:pointer;font-weight:700', text: 'Administrar exámenes (fechas, activar, eliminar) · ' + est.materias.length }));
+    var det = h('div', { 'class': 'card' });
+    det.appendChild(h('h2', { text: 'Administrar exámenes · ' + est.materias.length }));
     det.appendChild(h('p', { 'class': 'helptext', text: 'Programa cuándo se abre y se cierra cada examen (hora de esta computadora), actívalo o desactívalo, o elimínalo. Si asignas un examen a un alumno en el panel de administración, las fechas de esa asignación mandan.' }));
     if (!est.materias.length) det.appendChild(h('p', { 'class': 'empty', text: 'Todavía no hay exámenes en Supabase.' }));
-    est.materias.slice().sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); }).forEach(function (m) { det.appendChild(filaAdministrar(m)); });
+    var grupos = {};
+    function tipoDeExamen(m) {
+      var n = clave(m.nombre);
+      for (var i = 1; i < TIPOS_EXAMEN.length; i++) if (n.indexOf(' \u00b7 ' + clave(TIPOS_EXAMEN[i])) >= 0) return TIPOS_EXAMEN[i];
+      return / unidad [0-9]+/.test(n) ? 'Ordinario' : 'Otros';
+    }
+    function numUnidad(m) { var r = /unidad\s*([0-9]+)/i.exec(m.nombre || ''); return r ? +r[1] : 0; }
+    est.materias.forEach(function (m) { var t = tipoDeExamen(m); (grupos[t] = grupos[t] || []).push(m); });
+    TIPOS_EXAMEN.concat(['Otros']).forEach(function (t) {
+      var lista = grupos[t];
+      if (!lista) return;
+      lista.sort(function (a, b) {
+        var ba = clave(baseDeExamen(a.nombre)), bb = clave(baseDeExamen(b.nombre));
+        return ba < bb ? -1 : ba > bb ? 1 : numUnidad(a) - numUnidad(b) || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0);
+      });
+      det.appendChild(h('h3', { style: 'margin:16px 0 4px;color:var(--brand-accent)', text: (t === 'Ordinario' ? 'Ordinarios' : t === 'Remedial' ? 'Remediales' : t === 'Otros' ? 'Otros' : t === 'Extraordinario 1' ? 'Extraordinarios 1' : t === 'Extraordinario 2' ? 'Extraordinarios 2' : 'Extraordinarios 3') + ' · ' + lista.length }));
+      lista.forEach(function (m) { det.appendChild(filaAdministrar(m)); });
+    });
     return det;
   }
 
@@ -1141,7 +1196,12 @@
     if (est.err) raiz.appendChild(h('p', { style: 'color:var(--falta);white-space:pre-wrap', text: est.err }));
     if (!haySesion()) return;
     if (navigator.onLine === false) raiz.appendChild(h('p', { 'class': 'helptext', text: 'Sin conexión: puedes pegar y analizar el script; subirlo requiere internet.' }));
-    raiz.appendChild(vistaAdministrar());
+    var tabs = h('div', { 'class': 'row', style: 'margin:10px 0' });
+    [['subir', 'Subir examen'], ['admin', 'Administrar']].forEach(function (t) {
+      tabs.appendChild(boton(t[1], est.sub === t[0] ? '' : 'secondary', function () { est.sub = t[0]; pintar(); }));
+    });
+    raiz.appendChild(tabs);
+    if (est.sub === 'admin') { raiz.appendChild(vistaAdministrar()); return; }
     raiz.appendChild(vistaMateria());
     raiz.appendChild(vistaScript());
     if (est.preview) { raiz.appendChild(vistaPrevia()); raiz.appendChild(vistaSubida()); }
