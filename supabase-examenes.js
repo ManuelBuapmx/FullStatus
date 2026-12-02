@@ -45,7 +45,7 @@
 
   const CLAVE_BORRADOR = 'fullstatusExamenesBorrador_v1'; // { texto, materiaNombre, unidad, tipo, modo }
   const ESPERA_ANALISIS_MS = 10000;                       // tope para el análisis aislado del script
-  const TIPOS_EXAMEN = ['Ordinario', 'Remedial', 'Extraordinario 1', 'Extraordinario 2', 'Extraordinario 3'];
+  const TIPOS_EXAMEN = ['Ordinario', 'Remedial', 'Extraordinario 1', 'Extraordinario 2', 'Extraordinario 3', 'Prueba'];
   const MAX_UNIDADES = 5;                                 // unidades que ofrece la lista (1 a 5)
   // Versiones de un mismo examen (misma unidad y tipo). La «A» es la de siempre y no agrega nada al nombre;
   // las demás van al final: «INGLÉS VI · Unidad 1 · Remedial · Versión B». Cada versión es su propia fila en `materias`.
@@ -736,7 +736,7 @@
     var infoVers = vers.length ? 'Versiones que ya existen de este examen: ' + vers.join(', ') + '.' : '';
     return h('div', { 'class': 'card' }, [
       h('h2', { text: '1 · Destino del examen' }),
-      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'La materia sale de la misma lista que ve FullStatus Student. Las preguntas se guardan en la unidad elegida. El tipo Ordinario usa la materia tal cual; Remedial y Extraordinario 1, 2 o 3 se guardan en una materia aparte «Materia · Tipo». Si necesitas varias versiones del mismo examen (A, B, C…), elige la versión: cada una se guarda aparte («… · Versión B») con su propio horario y resultados, y se reparte a los alumnos con «Solo alumnos asignados» en la pestaña Administrar. La versión A es el examen normal.' }),
+      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'La materia sale de la misma lista que ve FullStatus Student. Las preguntas se guardan en la unidad elegida. El tipo Ordinario usa la materia tal cual; Remedial y Extraordinario 1, 2 o 3 se guardan en una materia aparte «Materia · Tipo». Si necesitas varias versiones del mismo examen (A, B, C…), elige la versión: cada una se guarda aparte («… · Versión B») con su propio horario y resultados, y se reparte a los alumnos con «Solo alumnos asignados» en la pestaña Administrar. La versión A es el examen normal. El tipo Prueba es un examen de práctica («… · Prueba»): el alumno ve su puntaje al final, pero no se guarda ningún resultado y solo puede hacerla una vez (esto lo aplica la app del alumno / Supabase).' }),
       h('div', { 'class': 'row', style: 'align-items:flex-end' }, [
         campoSelect('exaMateria', 'Materia', materiasDisponibles().map(function (m) {
           var fila = est.materias.find(function (x) { return x.nombre === m; });
@@ -1179,7 +1179,7 @@
         var ba = clave(baseDeExamen(a.nombre)), bb = clave(baseDeExamen(b.nombre));
         return ba < bb ? -1 : ba > bb ? 1 : numUnidad(a) - numUnidad(b) || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0);
       });
-      det.appendChild(h('h3', { style: 'margin:16px 0 4px;color:var(--brand-accent)', text: (t === 'Ordinario' ? 'Ordinarios' : t === 'Remedial' ? 'Remediales' : t === 'Otros' ? 'Otros' : t === 'Extraordinario 1' ? 'Extraordinarios 1' : t === 'Extraordinario 2' ? 'Extraordinarios 2' : 'Extraordinarios 3') + ' · ' + lista.length }));
+      det.appendChild(h('h3', { style: 'margin:16px 0 4px;color:var(--brand-accent)', text: (t === 'Ordinario' ? 'Ordinarios' : t === 'Remedial' ? 'Remediales' : t === 'Otros' ? 'Otros' : t === 'Prueba' ? 'Pruebas de práctica' : t === 'Extraordinario 1' ? 'Extraordinarios 1' : t === 'Extraordinario 2' ? 'Extraordinarios 2' : 'Extraordinarios 3') + ' · ' + lista.length }));
       lista.forEach(function (m) { det.appendChild(filaAdministrar(m)); });
     });
     return det;
