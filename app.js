@@ -173,19 +173,28 @@
   }
 
   function defaultState(){ return { grupos: [], grupoActivoId: null, asistencias: {}, justificantes: {}, hojasPorEliminar: [], fechasVacias: {} }; }
-  function loadState(){
+  // Si lo guardado no se puede leer, se conserva una copia aparte antes de que el siguiente guardado lo sobrescriba.
+  function respaldarEstadoIlegible(raw){
     try{
-      var raw = localStorage.getItem(STORAGE_KEY);
+      var clave = STORAGE_KEY + "_ilegible_" + Date.now();
+      localStorage.setItem(clave, raw);
+      setTimeout(function(){ try{ showToast("Los datos guardados no se pudieron leer. Se conservó una copia en este equipo (" + clave + ")."); }catch(e){} }, 1500);
+    }catch(e){}
+  }
+  function loadState(){
+    var raw = null;
+    try{
+      raw = localStorage.getItem(STORAGE_KEY);
       if(!raw) return defaultState();
       var parsed = JSON.parse(raw);
-      if(!parsed.grupos) return defaultState();
+      if(!parsed || !parsed.grupos){ respaldarEstadoIlegible(raw); return defaultState(); }
       if(!parsed.justificantes) parsed.justificantes = {};
       if(!parsed.asistencias) parsed.asistencias = {};
       if(!Array.isArray(parsed.hojasPorEliminar)) parsed.hojasPorEliminar = [];
       if(!parsed.fechasVacias) parsed.fechasVacias = {};
       purgarFechasVacias(parsed);
       return parsed;
-    }catch(e){ return defaultState(); }
+    }catch(e){ if(raw) respaldarEstadoIlegible(raw); return defaultState(); }
   }
   // Versiones anteriores creaban (y guardaban) un registro vacío de "hoy" con
   // solo seleccionar un grupo, lo que luego generaba una columna de fecha vacía
@@ -200,16 +209,32 @@
     });
   }
   function saveState(markPending){
-    try{
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    var datos = JSON.stringify(state);
+    function escribir(){
+      localStorage.setItem(STORAGE_KEY, datos);
       if(markPending !== false){
         cambiosPendientes = true;
         localStorage.setItem(PENDIENTES_KEY, "1");
         if(document.getElementById("connText")) updateConn();
       }
     }
-    catch(e){ showToast("No se pudo guardar en este dispositivo (¿modo privado?)."); }
+    try{ escribir(); guardadoFallido = false; return; }
+    catch(e){}
+    // Sin espacio: se liberan las copias de datos ilegibles (ver loadState) y se reintenta una vez.
+    try{
+      Object.keys(localStorage).filter(function(k){ return k.indexOf(STORAGE_KEY + "_ilegible_") === 0; })
+        .forEach(function(k){ localStorage.removeItem(k); });
+      escribir();
+      guardadoFallido = false;
+      return;
+    }catch(e){}
+    guardadoFallido = true;
+    showToast("¡NO SE PUDO GUARDAR en este dispositivo! (¿sin espacio o modo privado?) Exporta o sincroniza tus datos antes de cerrar.", 10000);
   }
+  var guardadoFallido = false;
+  window.addEventListener("beforeunload", function(ev){
+    if(guardadoFallido){ ev.preventDefault(); ev.returnValue = ""; }
+  });
 
   var CACHE_DB = "integratorium_cache_v1";
   function abrirCache(){
@@ -340,6 +365,8 @@
   var GOOGLE_CLIENT_ID = "814235047466-9bp0f3j15l5eikmpjasgigol9gnvdelv.apps.googleusercontent.com";
   var GOOGLE_SHEET_ID = escuelaActual.driveFileId; // archivo de Drive de la escuela elegida
   var DRIVE_FILE_KEY = "listaAsistenciaDriveFileId_v1" + SUF;
+  // Versión del Excel de Drive que esta copia local conoce: sirve para detectar que otra persona lo modificó.
+  var DRIVE_VERSION_KEY = "listaAsistenciaDriveVersion_v1" + SUF;
   var GOOGLE_AUTH_KEY = "listaAsistenciaGoogleDriveAuth_v3";
   var driveFileId = localStorage.getItem(DRIVE_FILE_KEY) || GOOGLE_SHEET_ID;
   var driveTokenClient = null;
@@ -487,12 +514,12 @@
     return entrada ? (entrada.nota || "") : "";
   }
 
-  function showToast(msg){
+  function showToast(msg, ms){
     var t = document.getElementById("toast");
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(showToast._h);
-    showToast._h = setTimeout(function(){ t.classList.remove("show"); }, 2600);
+    showToast._h = setTimeout(function(){ t.classList.remove("show"); }, ms || 2600);
   }
 
   function setTab(tab){
@@ -1764,10 +1791,12 @@
   }
 
   async function descargarWorkbookInstitucional(accessToken){
-    var response = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType", {
+    var response = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType,version", {
       headers: {Authorization:"Bearer "+accessToken}
     });
     if(!response.ok) throw new Error("No se pudo consultar el archivo de Drive (HTTP "+response.status+")");
+    var versionDescargada = "";
+    try{ versionDescargada = String((await response.json()).version || ""); }catch(e){}
     var fileResponse = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?alt=media", {
       headers: {Authorization:"Bearer "+accessToken}
     });
@@ -1776,6 +1805,7 @@
     var workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(workbookBuffer);
     await guardarPlantillaLocal(workbookBuffer);
+    if(versionDescargada) localStorage.setItem(DRIVE_VERSION_KEY, versionDescargada);
     plantillaExcel = workbook;
     return workbook;
   }
@@ -2112,7 +2142,7 @@
     sincronizando = true;
     updateConn();
     try{
-      var fileInfo = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType", {
+      var fileInfo = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType,version", {
         headers: {Authorization:"Bearer "+accessToken}
       });
       if(fileInfo.ok){
@@ -2126,14 +2156,26 @@
           if(!plantillaExcel){
             await descargarWorkbookInstitucional(accessToken);
           }
+          // Si el archivo en Drive cambió desde la última vez que esta copia lo leyó, subirlo pisaría esos cambios.
+          var versionConocida = localStorage.getItem(DRIVE_VERSION_KEY);
+          if(versionConocida && fileMetadata.version && String(fileMetadata.version) !== versionConocida){
+            var seguir = await new Promise(function(resolver){
+              confirmar("El Excel institucional en Drive fue modificado por otra persona o equipo desde la última vez que se leyó aquí. Si continúas, se reemplazará con lo de este equipo y se perderán sus cambios. ¿Continuar?", function(){ resolver(true); }, function(){ resolver(false); });
+            });
+            if(!seguir){
+              showToast("Sincronización cancelada. Usa «Cargar archivo institucional desde Drive» para traer la versión nueva antes de subir.", 8000);
+              return false;
+            }
+          }
           var resultado = await crearBufferPlantillaInstitucional();
-          var upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?uploadType=media", {
+          var upload = await fetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?uploadType=media&fields=version", {
             method:"PATCH", headers:{Authorization:"Bearer "+accessToken, "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}, body:resultado.buffer
           });
           if(!upload.ok){
             var uploadDetail = await upload.text();
             throw new Error("No se pudo actualizar el Excel institucional (HTTP "+upload.status+"): "+uploadDetail.slice(0,160));
           }
+          try{ var subida = await upload.json(); if(subida && subida.version) localStorage.setItem(DRIVE_VERSION_KEY, String(subida.version)); }catch(e){}
 
           // La subida a Drive tuvo éxito, así que la copia local en IndexedDB
           // debe quedar igual a lo que ya está en Drive. Sin esto, al reiniciar

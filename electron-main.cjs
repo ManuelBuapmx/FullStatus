@@ -102,6 +102,8 @@ ipcMain.handle("fullstatus:secreto-borrar", (event, clave) => {
 // Actualizar la app desde GitHub sin abrir la terminal: git fetch / git pull --ff-only en la carpeta del proyecto.
 // Solo funciona si la app corre desde el repositorio (npm run start:windows). Si cambian archivos del proceso principal
 // (electron-main.cjs, preload.cjs, package.json) la app se reinicia sola; si no, solo se recarga la ventana.
+// URL fija (HTTPS): no se usa el remoto "origin" del .git local, que alguien podría haber apuntado a otro servidor.
+const REPO_URL = "https://github.com/ManuelBuapmx/FullStatus.git";
 function git(args) {
   return new Promise((resolve) => {
     execFile("git", args, { cwd: ROOT, timeout: 90000, windowsHide: true }, (err, stdout, stderr) => {
@@ -112,7 +114,7 @@ function git(args) {
 ipcMain.handle("fullstatus:actualizar-revisar", async (event) => {
   if (!origenPermitido(event)) return { ok: false, error: "Origen no permitido." };
   if (!fs.existsSync(path.join(ROOT, ".git"))) return { ok: false, sinGit: true, error: "Esta instalación no está conectada a GitHub (no hay carpeta .git)." };
-  const f = await git(["fetch", "--quiet", "origin", "main"]);
+  const f = await git(["fetch", "--quiet", REPO_URL, "+main:refs/remotes/origin/main"]);
   if (!f.ok) return { ok: false, error: "No se pudo consultar GitHub: " + f.err };
   const c = await git(["rev-list", "--count", "HEAD..origin/main"]);
   const n = parseInt(c.out, 10) || 0;
@@ -125,7 +127,7 @@ ipcMain.handle("fullstatus:actualizar-aplicar", async (event) => {
   const sucio = await git(["status", "--porcelain", "--untracked-files=no"]);
   if (sucio.out) return { ok: false, error: "Hay cambios locales sin guardar en la carpeta del proyecto; no se actualiza para no perderlos:\n" + sucio.out.split("\n").slice(0, 6).join("\n") };
   const antes = await git(["rev-parse", "HEAD"]);
-  const p = await git(["pull", "--ff-only", "--quiet", "origin", "main"]);
+  const p = await git(["pull", "--ff-only", "--quiet", REPO_URL, "main"]);
   if (!p.ok) return { ok: false, error: "No se pudo actualizar: " + p.err };
   const despues = await git(["rev-parse", "HEAD"]);
   if (antes.out === despues.out) return { ok: true, igual: true, archivos: [], reinicio: false };

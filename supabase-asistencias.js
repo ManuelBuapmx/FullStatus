@@ -160,7 +160,43 @@
     // Supabase rota el refresh_token en cada renovación: se guarda el nuevo.
     // Se guarda solo el token de renovación, nunca la contraseña.
     // También se guarda el access_token vigente: al abrir la app no hace falta renovar (menos rotaciones del refresh_token).
-    localStorage.setItem(CLAVE_AUTH, JSON.stringify({ refresh_token: sesion.refresh_token, access_token: sesion.access_token, expira: sesion.expira }));
+    guardarAuth({ refresh_token: sesion.refresh_token, access_token: sesion.access_token, expira: sesion.expira });
+  }
+
+  // Los tokens viven en memoria y, en Electron, cifrados por el sistema (fullstatusSecretos); nunca en localStorage,
+  // que un XSS podría leer. Solo en web/Android (sin almacén seguro) se usa localStorage.
+  const CLAVE_AUTH_SEGURA = 'supabase_auth';
+  const hayAlmacenSeguro = !!window.fullstatusSecretos;
+  let authCache = null;
+  function guardarAuth(obj) {
+    authCache = obj;
+    if (hayAlmacenSeguro) {
+      localStorage.removeItem(CLAVE_AUTH);
+      window.fullstatusSecretos.guardar(CLAVE_AUTH_SEGURA, JSON.stringify(obj)).then(function (ok) {
+        if (!ok) { try { localStorage.setItem(CLAVE_AUTH, JSON.stringify(obj)); } catch (e) { /* nada */ } }
+      }).catch(function () { /* el token sigue en memoria */ });
+    } else {
+      localStorage.setItem(CLAVE_AUTH, JSON.stringify(obj));
+    }
+  }
+  function borrarAuth() {
+    authCache = null;
+    localStorage.removeItem(CLAVE_AUTH);
+    if (hayAlmacenSeguro) window.fullstatusSecretos.borrar(CLAVE_AUTH_SEGURA).catch(function () { /* nada */ });
+  }
+  async function cargarAuth() {
+    try {
+      if (hayAlmacenSeguro) {
+        const v = await window.fullstatusSecretos.leer(CLAVE_AUTH_SEGURA);
+        if (v) { authCache = JSON.parse(v); return; }
+      }
+      // Migración: sesión guardada antes en localStorage.
+      const viejo = JSON.parse(localStorage.getItem(CLAVE_AUTH) || 'null');
+      if (viejo && viejo.refresh_token) {
+        authCache = viejo;
+        if (hayAlmacenSeguro && await window.fullstatusSecretos.guardar(CLAVE_AUTH_SEGURA, JSON.stringify(viejo))) localStorage.removeItem(CLAVE_AUTH);
+      }
+    } catch (e) { /* sin sesión guardada */ }
   }
 
   // --- Sesión que se mantiene sola en este equipo (solo Electron) -----------------------------------------------------
@@ -189,7 +225,7 @@
 
   function cerrarSesion() {
     sesion = null;
-    localStorage.removeItem(CLAVE_AUTH);
+    borrarAuth();
     borrarCredenciales();
     ultimoEnviado = '';
     info.estado = 'sin sesión';
@@ -197,12 +233,7 @@
   }
 
   function haySesionGuardada() {
-    try {
-      const g = JSON.parse(localStorage.getItem(CLAVE_AUTH) || 'null');
-      return !!(g && g.refresh_token);
-    } catch (e) {
-      return false;
-    }
+    return !!(authCache && authCache.refresh_token);
   }
 
   // Devuelve un access_token vigente, o null si hay que volver a iniciar sesión.
@@ -212,7 +243,7 @@
   // nuevo; (3) como último recurso se vuelve a entrar con las credenciales guardadas cifradas en este equipo.
   let renovando = null;
   function leerAuthGuardada() {
-    try { return JSON.parse(localStorage.getItem(CLAVE_AUTH) || 'null'); } catch (e) { return null; }
+    return authCache;
   }
   async function obtenerToken() {
     if (sesion && Date.now() < sesion.expira) return sesion.access_token;
@@ -251,7 +282,7 @@
         await borrarCredenciales(); // la contraseña ya no es válida (cambió): habrá que escribirla una vez
       }
     }
-    localStorage.removeItem(CLAVE_AUTH);
+    borrarAuth();
     sesion = null;
     return null;
   }
@@ -492,6 +523,8 @@
   function iniciar() {
     montarInterfaz();
     (async function () {
+      await cargarAuth();
+      if (haySesionGuardada()) { info.estado = 'pendiente'; pintarBoton(); }
       // Sin token guardado pero con credenciales cifradas en este equipo: entra solo, sin pedir nada.
       if (!haySesionGuardada()) {
         const c = await leerCredenciales();
