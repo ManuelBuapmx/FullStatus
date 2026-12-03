@@ -315,6 +315,10 @@
         return e.nombre.toUpperCase().replace(/[ÁÉÍÓÚ]/g, function(c){ return {"Á":"A","É":"E","Í":"I","Ó":"O","Ú":"U"}[c]; }) === "SANCHEZ NORATO JOSE ANGEL";
       });
       if(!yaEsta){ g.estudiantes.push({id: uid(), nombre: "SANCHEZ NORATO JOSE ANGEL"}); cambio = true; }
+      // HELLO (matrícula 12345) es el usuario de prueba: aparece en la lista del 7A como un alumno normal
+      // (pasar lista, calificaciones, Excel y publicación). Se agrega una sola vez si no está.
+      var yaHello = (g.estudiantes || []).some(function(e){ return e.nombre.toUpperCase().trim() === "HELLO"; });
+      if(!yaHello){ g.estudiantes.push({id: uid(), nombre: "HELLO"}); cambio = true; }
     });
     return cambio;
   }
