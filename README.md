@@ -142,6 +142,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 12:35 (México) — Grupo sin unidades: la recuperación desde la nube se reintenta
+
+- **Falla:** el 10B se quedó sin unidades en la app («Este grupo no tiene unidades»). La recuperación automática desde la nube se intentaba una sola vez por sesión, aunque en ese momento la nube estuviera vacía; si los datos llegaban después, no se reponían hasta reiniciar.
+- **Corrección (`app.js`, `aplicarOficialesAutomatico`):** solo se marca como intentado si la nube devolvió unidades; si no, se reintenta en cada ciclo (5 min).
+
 ### 2026-12-03 12:20 (México) — Drive: ya no pregunta, FUSIONA los cambios de Drive con los de este equipo
 
 - **Pedido:** el aviso de «Excel modificado en Drive» seguía apareciendo mientras se pasaba lista; había que prevenirlo, no solo advertirlo.

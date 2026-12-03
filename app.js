@@ -2634,8 +2634,9 @@
         if((!Array.isArray(g.unidades) || !g.unidades.length) && (forzar || !autoRecupIntentado[g.id])){
           var rec0 = await api.rpc("recuperar_datos_grupo", args);
           if(rec0 && rec0.sinSesion) return;
-          autoRecupIntentado[g.id] = true;
           var rr = restaurarGrupoDesdeNube(g, rec0);
+          // Solo se da por intentado si la nube tenía unidades; si no, se reintenta en el siguiente ciclo (cada 5 min).
+          if(rr.unidades || (rec0 && Array.isArray(rec0.unidades) && rec0.unidades.length)) autoRecupIntentado[g.id] = true;
           if(rr.unidades || rr.llenados){
             cambioUnidades = cambioUnidades || rr.unidades > 0; cambioCalif = cambioCalif || rr.llenados > 0;
             recuperados.push((g.nombre || args.p_grupo) + " (" + rr.unidades + " unidad(es))");
