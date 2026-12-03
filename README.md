@@ -142,6 +142,12 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 — 7A: el usuario HELLO aparece en las listas como un alumno normal
+
+- **Pedido:** que el usuario HELLO (matrícula 12345, grupo 7A) aparezca en las listas igual que un alumno normal.
+- **Cambio:** `app.js` (`corregirNombres7A`) agrega "HELLO" al roster local del grupo 7A una sola vez si no está. Así sale en Pasar lista, Calificaciones, Excel y Publicar.
+- **Pendiente:** sus 3 calificaciones en Supabase tienen origen `prueba-hello`; al publicar desde el grupo 7A se reemplazan por el origen normal.
+
 ### 2026-11-28 17:40 — Exámenes: mensaje de confirmación junto a los botones de cada examen
 
 - **Pedido:** al pulsar "Guardar fechas" (o "Guardar asignaciones") no se veía ningún mensaje y no quedaba claro si se había guardado.
