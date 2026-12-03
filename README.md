@@ -142,6 +142,12 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 12:05 (México) — Aviso de «Excel modificado en Drive»: ahora es seguro por defecto
+
+- **Falla vista:** al pasar lista salió el aviso «El Excel institucional en Drive fue modificado…» con **Aceptar** enfocado y Enter confirmando: una tecla de más reemplazaba el Excel de Drive. Además se repetía en cada sincronización automática. (Revisiones de Drive: las dos últimas, 10:08 y 10:09 a.m., fueron de la misma cuenta, no de otra persona.)
+- **Cambio (`app.js`):** `confirmar` acepta opciones (`seguro`, `textoCancelar`, `textoAceptar`). En este aviso el botón enfocado es «Cancelar (recomendado)», Enter nunca reemplaza y el botón riesgoso se llama «Reemplazar de todos modos». El aviso dice quién y cuándo modificó el archivo (Drive `lastModifyingUser`/`modifiedTime`). Tras cancelar, no se vuelve a preguntar por esa versión en la sesión: solo un aviso corto para cargar la versión nueva.
+- **Pendiente:** fusionar automáticamente los cambios de Drive con los locales en vez de pedir elegir.
+
 ### 2026-12-03 11:20 (México) — Calificaciones: el examen «Versión B» ya llena la columna Exámen
 
 - **Falla:** el resultado de un examen cuya materia se llama «INGLÉS VI · Unidad 3 · Versión B» (ej. SANCHEZ GUTIERREZ EDUARDO, 39/40) no llegaba a la columna Exámen de Calificaciones: `infoExamen` dejaba «version b» dentro del nombre base y no coincidía con la materia del grupo («INGLÉS VI»).

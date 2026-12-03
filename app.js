@@ -473,7 +473,7 @@
   function pedirTexto(mensaje, alAceptar){
     var fondo = document.createElement("div");
     fondo.className = "modal-fondo";
-    fondo.innerHTML = '<div class="modal-caja" role="dialog" aria-modal="true"><p>'+esc(mensaje)+'</p><input type="text" id="modalTexto" maxlength="200"><div class="row" style="justify-content:flex-end;margin-top:14px;"><button class="btn secondary" id="modalCancelar">Cancelar</button><button class="btn" id="modalAceptar">Aceptar</button></div></div>';
+    fondo.innerHTML = '<div class="modal-caja" role="dialog" aria-modal="true"><p>'+esc(mensaje)+'</p><input type="text" id="modalTexto" maxlength="200"><div class="row" style="justify-content:flex-end;margin-top:14px;"><button class="btn secondary" id="modalCancelar">'+esc(opciones.textoCancelar || "Cancelar")+'</button><button class="btn" id="modalAceptar">'+esc(opciones.textoAceptar || "Aceptar")+'</button></div></div>';
     document.body.appendChild(fondo);
     var input = fondo.querySelector("#modalTexto");
     function cerrar(){ document.body.removeChild(fondo); }
@@ -487,7 +487,8 @@
     input.focus();
   }
   // confirm() nativo deja sin foco los campos de texto en Electron; este cuadro propio no.
-  function confirmar(mensaje, alAceptar, alCancelar){
+  function confirmar(mensaje, alAceptar, alCancelar, opciones){
+    opciones = opciones || {};
     var fondo = document.createElement("div");
     fondo.className = "modal-fondo";
     fondo.innerHTML = '<div class="modal-caja" role="dialog" aria-modal="true"><p>'+esc(mensaje)+'</p><div class="row" style="justify-content:flex-end;margin-top:14px;"><button class="btn secondary" id="modalCancelar">Cancelar</button><button class="btn" id="modalAceptar">Aceptar</button></div></div>';
@@ -497,12 +498,13 @@
     function cancelar(){ cerrar(); if(alCancelar) alCancelar(); }
     function teclas(ev){
       if(ev.key === "Escape") cancelar();
+      else if(ev.key === "Enter" && opciones.seguro){ ev.preventDefault(); cancelar(); }   // acción riesgosa: Enter nunca la confirma
       else if(ev.key === "Enter" && !(document.activeElement && document.activeElement.id === "modalCancelar")){ ev.preventDefault(); aceptar(); }
     }
     fondo.querySelector("#modalAceptar").addEventListener("click", aceptar);
     fondo.querySelector("#modalCancelar").addEventListener("click", cancelar);
     document.addEventListener("keydown", teclas);
-    fondo.querySelector("#modalAceptar").focus();
+    fondo.querySelector(opciones.seguro ? "#modalCancelar" : "#modalAceptar").focus();
   }
 
   function ensureJustificantesBucket(grupoId, fecha){
@@ -1795,7 +1797,7 @@
   }
 
   async function descargarWorkbookInstitucional(accessToken){
-    var response = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType,version", {
+    var response = await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(GOOGLE_SHEET_ID)+"?fields=mimeType,version,modifiedTime,lastModifyingUser(displayName)", {
       headers: {Authorization:"Bearer "+accessToken}
     });
     if(!response.ok) throw new Error("No se pudo consultar el archivo de Drive (HTTP "+response.status+")");
@@ -2142,6 +2144,7 @@
     render();
   }
 
+  var driveConflictoRechazado = null;   // versión de Drive a la que ya se le dijo «cancelar» en esta sesión
   async function guardarEnGoogleDrive(accessToken){
     sincronizando = true;
     updateConn();
@@ -2163,10 +2166,19 @@
           // Si el archivo en Drive cambió desde la última vez que esta copia lo leyó, subirlo pisaría esos cambios.
           var versionConocida = localStorage.getItem(DRIVE_VERSION_KEY);
           if(versionConocida && fileMetadata.version && String(fileMetadata.version) !== versionConocida){
+            // Ya se dijo que no a esta misma versión en esta sesión: no se vuelve a preguntar en cada sincronización
+            // automática (ni se corre el riesgo de aceptar por accidente mientras se pasa lista).
+            if(driveConflictoRechazado === String(fileMetadata.version)){
+              showToast("Drive tiene una versión nueva. Pulsa «Cargar archivo institucional desde Drive» para traerla; mientras tanto no se sube nada.", 8000);
+              return false;
+            }
+            var quien = fileMetadata.lastModifyingUser && fileMetadata.lastModifyingUser.displayName ? fileMetadata.lastModifyingUser.displayName : "otra persona o equipo";
+            var cuando = ""; try{ cuando = fileMetadata.modifiedTime ? " el " + new Date(fileMetadata.modifiedTime).toLocaleString("es-MX") : ""; }catch(eF){}
             var seguir = await new Promise(function(resolver){
-              confirmar("El Excel institucional en Drive fue modificado por otra persona o equipo desde la última vez que se leyó aquí. Si continúas, se reemplazará con lo de este equipo y se perderán sus cambios. ¿Continuar?", function(){ resolver(true); }, function(){ resolver(false); });
+              confirmar("El Excel institucional en Drive fue modificado por " + quien + cuando + ", después de la última vez que se leyó aquí. Si reemplazas, se perderán esos cambios. Lo recomendado es cancelar y pulsar «Cargar archivo institucional desde Drive».", function(){ resolver(true); }, function(){ resolver(false); }, {seguro: true, textoCancelar: "Cancelar (recomendado)", textoAceptar: "Reemplazar de todos modos"});
             });
             if(!seguir){
+              driveConflictoRechazado = String(fileMetadata.version);
               showToast("Sincronización cancelada. Usa «Cargar archivo institucional desde Drive» para traer la versión nueva antes de subir.", 8000);
               return false;
             }
