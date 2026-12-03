@@ -142,6 +142,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 12:50 (México) — 10B: se definen sus unidades (Unidad 1 y 2)
+
+- **Pedido:** el 10B no tenía unidades y no se veía la tabla de Calificaciones.
+- **Cambio (`app.js`, `definirUnidades10B`):** al abrir, si el grupo 10B no tiene esas unidades, se crean Unidad 1 (02/09–12/10/2026) y Unidad 2 (13/10–01/12/2026, las mismas fechas que el 10A). No toca unidades ya definidas ni las que se empalman. Con esto las calificaciones de Unidad 1 (ordinario y remedial) y las faltas se muestran.
+
 ### 2026-12-03 12:35 (México) — Grupo sin unidades: la recuperación desde la nube se reintenta
 
 - **Falla:** el 10B se quedó sin unidades en la app («Este grupo no tiene unidades»). La recuperación automática desde la nube se intentaba una sola vez por sesión, aunque en ese momento la nube estuviera vacía; si los datos llegaban después, no se reponían hasta reiniciar.

@@ -335,8 +335,30 @@
     return cambio;
   }
 
+  // 10B (INGLÉS IX): si el grupo se quedó sin unidades, se definen aquí (Unidad 1 y 2, mismas fechas que el 10A). Solo agrega
+  // las que no existen por nombre ni se empalman con otra; nunca toca unidades ya definidas.
+  var UNIDADES_10B = [
+    {nombre: "Unidad 1", desde: "2026-09-02", hasta: "2026-10-12"},
+    {nombre: "Unidad 2", desde: "2026-10-13", hasta: "2026-12-01"}
+  ];
+  function definirUnidades10B(estado){
+    var cambio = false;
+    (estado.grupos || []).forEach(function(g){
+      if(String(g.grupoBase || g.nombre).trim().toUpperCase() !== "10B") return;
+      if(!Array.isArray(g.unidades)) g.unidades = [];
+      UNIDADES_10B.forEach(function(u){
+        var existe = g.unidades.some(function(x){ return String(x.nombre).trim().toLowerCase() === u.nombre.toLowerCase(); });
+        var empalma = g.unidades.some(function(x){ return u.desde <= x.hasta && u.hasta >= x.desde; });
+        if(existe || empalma) return;
+        g.unidades.push({id: uid(), nombre: u.nombre, desde: u.desde, hasta: u.hasta});
+        cambio = true;
+      });
+    });
+    return cambio;
+  }
   var state = loadState();
   var _cambioNombres = corregirNombres7A(state);
+  if(definirUnidades10B(state)) _cambioNombres = true;
   if(ponerNombresEnMayusculas(state)) _cambioNombres = true;
   if(_cambioNombres) saveState();
   var currentTab = "pasar";
