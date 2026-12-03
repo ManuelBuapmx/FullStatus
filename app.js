@@ -2845,7 +2845,7 @@
     var mu = k.match(/\bunidad ?(\d+)\b/);
     var rango = /\bextraordinario (3|iii|tres)\b/.test(k) ? 5 : /\bextraordinario (2|ii|dos)\b/.test(k) ? 4
               : /\bextraordinario\b/.test(k) ? 3 : /\bremedial\b/.test(k) ? 2 : 1;
-    var base = k.replace(/\b(extraordinario( (2|3|ii|iii|dos|tres))?|remedial|ordinario|unidad ?\d+)\b/g, " ").replace(/\s+/g, " ").trim();
+    var base = k.replace(/\b(extraordinario( (2|3|ii|iii|dos|tres))?|remedial|ordinario|unidad ?\d+|version [a-f])\b/g, " ").replace(/\s+/g, " ").trim();
     return {base: base, unidad: mu ? parseInt(mu[1], 10) : null, rango: rango};
   }
   // Número de la unidad: el del nombre («Unidad 2») o, si no lo trae, su posición en el grupo.

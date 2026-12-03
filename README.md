@@ -142,6 +142,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 11:20 (México) — Calificaciones: el examen «Versión B» ya llena la columna Exámen
+
+- **Falla:** el resultado de un examen cuya materia se llama «INGLÉS VI · Unidad 3 · Versión B» (ej. SANCHEZ GUTIERREZ EDUARDO, 39/40) no llegaba a la columna Exámen de Calificaciones: `infoExamen` dejaba «version b» dentro del nombre base y no coincidía con la materia del grupo («INGLÉS VI»).
+- **Corrección:** `infoExamen` (`app.js`) ahora quita «Versión A–F» del nombre base. Si un alumno tiene varios ordinarios de la misma unidad se usa el más reciente (como antes).
+
 ### 2026-12-03 — 7A: el usuario HELLO aparece en las listas como un alumno normal
 
 - **Pedido:** que el usuario HELLO (matrícula 12345, grupo 7A) aparezca en las listas igual que un alumno normal.
