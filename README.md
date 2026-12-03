@@ -142,6 +142,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 12:20 (México) — Drive: ya no pregunta, FUSIONA los cambios de Drive con los de este equipo
+
+- **Pedido:** el aviso de «Excel modificado en Drive» seguía apareciendo mientras se pasaba lista; había que prevenirlo, no solo advertirlo.
+- **Cambio (`app.js`, `fusionarDriveEnLocal`):** si la versión de Drive cambió desde la última lectura, la app baja la versión nueva, agrega al estado local las marcas de asistencia (y fechas sin marcas) que existan en Drive y falten aquí —alumnos relacionados por nombre—, y luego sube todo. Si hay choque en la misma celda, manda lo de este equipo. No se pierde nada de ninguno de los dos lados y no se pregunta nada.
+- **Respaldo:** si la fusión falla (sin red, archivo ilegible), se usa el aviso seguro de antes (Cancelar enfocado, Enter no reemplaza, no insiste).
+- **Probado:** prueba de la lógica de fusión con datos de ejemplo (local gana, Drive rellena lo faltante). No se probó contra el Excel real.
+
 ### 2026-12-03 12:05 (México) — Aviso de «Excel modificado en Drive»: ahora es seguro por defecto
 
 - **Falla vista:** al pasar lista salió el aviso «El Excel institucional en Drive fue modificado…» con **Aceptar** enfocado y Enter confirmando: una tecla de más reemplazaba el Excel de Drive. Además se repetía en cada sincronización automática. (Revisiones de Drive: las dos últimas, 10:08 y 10:09 a.m., fueron de la misma cuenta, no de otra persona.)

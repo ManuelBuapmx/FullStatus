@@ -2144,6 +2144,47 @@
     render();
   }
 
+  // FUSIÓN con Drive (en vez de preguntar y pisar): si el Excel de Drive cambió desde la última lectura, se baja la versión
+  // nueva y las marcas de asistencia que existan allí y falten en este equipo se agregan al estado local. Lo capturado aquí
+  // manda si hay choque en la misma celda. Después se sube todo junto, así no se pierde nada de ninguno de los dos lados.
+  async function fusionarDriveEnLocal(accessToken){
+    var workbook = await descargarWorkbookInstitucional(accessToken);   // también deja la versión nueva como "conocida"
+    var agregadas = 0, fechasNuevas = 0;
+    workbook.worksheets.forEach(function(ws){
+      if(esHojaPlantilla(ws.name)) return;
+      var g = state.grupos.find(function(x){ return x.nombre.trim().toLowerCase() === ws.name.trim().toLowerCase(); });
+      if(!g) return;
+      var datos = extraerGrupoDeHoja(ws);
+      if(!datos) return;
+      var porNombre = {}, repetidos = {};
+      g.estudiantes.forEach(function(e){
+        var k = claveIdentidad(e.nombre);
+        if(porNombre[k]) repetidos[k] = true; else porNombre[k] = e.id;
+      });
+      var idLocal = {};
+      (datos.estudiantes || []).forEach(function(e){
+        var k = claveIdentidad(e.nombre);
+        if(porNombre[k] && !repetidos[k]) idLocal[e.id] = porNombre[k];
+      });
+      if(!state.asistencias[g.id]) state.asistencias[g.id] = {};
+      Object.keys(datos.asistencias || {}).forEach(function(fecha){
+        var marcas = datos.asistencias[fecha] || {};
+        Object.keys(marcas).forEach(function(idDrive){
+          var id = idLocal[idDrive];
+          if(!id || !marcas[idDrive]) return;
+          var dia = state.asistencias[g.id][fecha] || (state.asistencias[g.id][fecha] = {});
+          if(dia[id]) return;   // lo de este equipo manda
+          dia[id] = marcas[idDrive]; agregadas++;
+        });
+      });
+      var antes = fechasDelGrupo(g.id).length;
+      registrarFechasVacias(g.id, datos.asistencias);
+      fechasNuevas += Math.max(0, fechasDelGrupo(g.id).length - antes);
+    });
+    if(agregadas || fechasNuevas){ saveState(false); showToast("Se fusionaron cambios de Drive: " + agregadas + " marca(s) y " + fechasNuevas + " fecha(s) nuevas."); }
+    return {agregadas: agregadas, fechas: fechasNuevas};
+  }
+
   var driveConflictoRechazado = null;   // versión de Drive a la que ya se le dijo «cancelar» en esta sesión
   async function guardarEnGoogleDrive(accessToken){
     sincronizando = true;
@@ -2168,10 +2209,14 @@
           if(versionConocida && fileMetadata.version && String(fileMetadata.version) !== versionConocida){
             // Ya se dijo que no a esta misma versión en esta sesión: no se vuelve a preguntar en cada sincronización
             // automática (ni se corre el riesgo de aceptar por accidente mientras se pasa lista).
-            if(driveConflictoRechazado === String(fileMetadata.version)){
+            // Primero se intenta FUSIONAR (sin preguntar nada). Solo si falla se cae al aviso seguro de abajo.
+            var fusionado = false;
+            try{ await fusionarDriveEnLocal(accessToken); fusionado = true; }catch(eFus){ fusionado = false; }
+            if(!fusionado && driveConflictoRechazado === String(fileMetadata.version)){
               showToast("Drive tiene una versión nueva. Pulsa «Cargar archivo institucional desde Drive» para traerla; mientras tanto no se sube nada.", 8000);
               return false;
             }
+            if(!fusionado){
             var quien = fileMetadata.lastModifyingUser && fileMetadata.lastModifyingUser.displayName ? fileMetadata.lastModifyingUser.displayName : "otra persona o equipo";
             var cuando = ""; try{ cuando = fileMetadata.modifiedTime ? " el " + new Date(fileMetadata.modifiedTime).toLocaleString("es-MX") : ""; }catch(eF){}
             var seguir = await new Promise(function(resolver){
@@ -2181,6 +2226,7 @@
               driveConflictoRechazado = String(fileMetadata.version);
               showToast("Sincronización cancelada. Usa «Cargar archivo institucional desde Drive» para traer la versión nueva antes de subir.", 8000);
               return false;
+            }
             }
           }
           var resultado = await crearBufferPlantillaInstitucional();
