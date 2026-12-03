@@ -3081,7 +3081,10 @@
       if(!lista || !lista.length){ res.sinResultado++; return; }
       var mejor = null;
       lista.forEach(function(c){
-        if(!mejor || c.rango > mejor.rango || (c.rango === mejor.rango && String(c.f.creado_en) > String(mejor.f.creado_en))) mejor = c;
+        // Mismo tipo de examen (varias versiones o intentos): cuenta el MEJOR puntaje, no el más reciente; así una versión
+        // anulada o agotada con 0 no borra una calificación buena. A igualdad, el más reciente.
+        var fc = c.f.correctas / c.f.total, fm = mejor ? mejor.f.correctas / mejor.f.total : -1;
+        if(!mejor || c.rango > mejor.rango || (c.rango === mejor.rango && (fc > fm || (fc === fm && String(c.f.creado_en) > String(mejor.f.creado_en))))) mejor = c;
       });
 
       var cfg = configColumna(datos, "examen");

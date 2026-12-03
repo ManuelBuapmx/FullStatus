@@ -142,6 +142,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-03 16:45 (México) — Calificaciones: el examen automático usa el MEJOR puntaje, no el más reciente
+
+- **Falla:** Becerra López Sarai (7B) tenía 35/40 en la Versión C y 0/40 «agotado» en la Versión B; al reconocerse ya la «Versión B», la app tomó el más reciente (0) y lo publicó, pisando 2.63 con 0.00.
+- **Corrección (`app.js`, `aplicarExamenesAuto`):** entre varios ordinarios de la misma unidad se usa el mejor puntaje (a igualdad, el más reciente). Un intento anulado, agotado o en 0 ya no borra una calificación buena.
+
 ### 2026-12-03 12:50 (México) — 10B: se definen sus unidades (Unidad 1 y 2)
 
 - **Pedido:** el 10B no tenía unidades y no se veía la tabla de Calificaciones.
