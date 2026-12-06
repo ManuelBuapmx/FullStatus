@@ -142,6 +142,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-06 18:10 (México) — Versiones de examen: una sola versión por alumno
+
+- **Pedido:** cuando una unidad tiene 2 o más versiones (A, B, C…), cada alumno se asigna a una sola; ve y presenta solo esa, y esa es la calificación que se captura en la tabla y en la app del alumno. Además, en FullStatus Student la «Versión B» aparecía como una materia nueva.
+- **Supabase (migración `una_version_por_alumno`):** `_base_examen` ignora «Versión X» (la versión ya no crea una materia aparte en la app del alumno); nuevas `_version_examen` y `_grupo_examen`; trigger `trg_una_version_por_alumno` en `asignaciones` que rechaza una segunda versión del mismo examen; `_motivo_no_disponible` devuelve `otra_version` si el alumno intenta abrir una versión que no es la suya; `_mis_examenes_impl` muestra una sola entrada por unidad y tipo (la asignada; si no, la presentada, la que está en curso o la disponible).
+- **Limpieza:** 18 alumnos de 7B tenían varias versiones de Inglés VI · Unidad 3; se dejó la versión de su calificación válida (33 asignaciones quitadas, respaldo en `asignaciones_respaldo_versiones`).
+- **FullStatus:** la columna Examen usa el resultado de la versión asignada (si no hay asignación, el mejor). El panel «Elegir alumnos asignados» marca a quien ya tiene otra versión («Tiene Versión B · ya la presentó») y, al guardar, lo mueve a esta versión.
+
 ### 2026-12-06 17:50 (México) — Pestaña Exámenes rediseñada + ver y editar preguntas
 
 - **Pedido:** mejorar la organización y el diseño de la pestaña Exámenes y poder ver y editar las preguntas de cada examen.

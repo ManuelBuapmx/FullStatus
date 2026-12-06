@@ -2564,7 +2564,7 @@
   // «Exámen» de la unidad, en el modo de captura de esa columna (0-10, % o escala). Los puntos con su
   // ponderación (3 o 2 pts según el modelo) los calcula calcularCalificaciones como con cualquier captura.
   // examAuto = { estado: "idle"|"cargando"|"ok"|"sinSesion"|"sinConexion"|"error", filas, nombres, unidadesMateria, ts, msg }
-  var examAuto = {estado:"idle", filas:[], nombres:{}, unidadesMateria:{}, ts:0, msg:""};
+  var examAuto = {estado:"idle", filas:[], nombres:{}, unidadesMateria:{}, asignados:{}, ts:0, msg:""};
   var EXAM_AUTO_VIGENCIA_MS = 120000;   // cuánto se reutiliza la consulta antes de volver a pedirla
 
   function cargarCalificaciones(){
@@ -2959,6 +2959,13 @@
           var mm = String(q.seccion || "").match(/unidad\s*(\d+)/i);
           if(q.materia_id != null && mm){ (unidadesMateria[q.materia_id] = unidadesMateria[q.materia_id] || {})[parseInt(mm[1], 10)] = true; }
         });
+        // Versión asignada a cada alumno (regla 6/dic/2026: una versión por alumno). La calificación que se captura es la de
+        // esa versión; si el alumno no tiene asignación, se usa la mejor entre las que presentó.
+        var asig = [];
+        try{ asig = await api.rest("asignaciones?select=matricula,materia_id&limit=50000"); }catch(e3){ asig = []; }
+        var asignados = {};
+        (Array.isArray(asig) ? asig : []).forEach(function(a){ if(a.matricula) (asignados[String(a.matricula).trim()] = asignados[String(a.matricula).trim()] || {})[a.materia_id] = true; });
+        examAuto.asignados = asignados;
         examAuto.filas = Array.isArray(filas) ? filas : [];
         examAuto.nombres = nombres;
         examAuto.unidadesMateria = unidadesMateria;
@@ -3079,6 +3086,12 @@
     g.estudiantes.forEach(function(e){
       var lista = porAlumno[e.id];
       if(!lista || !lista.length){ res.sinResultado++; return; }
+      // Si el alumno tiene asignada una versión de este examen, solo cuenta el resultado de esa versión.
+      var asigAl = (examAuto.asignados || {})[String(lista[0].m || matDe[e.id] || "").trim()];
+      if(asigAl){
+        var deSuVersion = lista.filter(function(c){ return asigAl[c.f.materia_id]; });
+        if(deSuVersion.length) lista = deSuVersion;
+      }
       var mejor = null;
       lista.forEach(function(c){
         // Mismo tipo de examen (varias versiones o intentos): cuenta el MEJOR puntaje, no el más reciente; así una versión

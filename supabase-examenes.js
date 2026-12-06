@@ -1013,13 +1013,29 @@
     if (alumnosCache) return Promise.resolve(alumnosCache);
     return rest('alumnos?select=matricula,nombre,grupo,activo&activo=eq.true&order=grupo.asc,nombre.asc&limit=5000').then(function (f) { alumnosCache = f || []; return alumnosCache; });
   }
+  // Otras versiones del MISMO examen (misma materia, unidad y tipo). Regla (6/dic/2026): cada alumno tiene una sola versión;
+  // Supabase rechaza una segunda asignación (trigger trg_una_version_por_alumno).
+  function claveGrupoExamen(m) { return clave(baseDeExamen(m.nombre)) + '|' + numUnidad(m) + '|' + tipoDeExamen(m); }
+  function otrasVersiones(m) {
+    var k = claveGrupoExamen(m);
+    return est.materias.filter(function (x) { return String(x.id) !== String(m.id) && claveGrupoExamen(x) === k; });
+  }
   function abrirAsignacion(m) {
-    est.asig = { materiaId: m.id, cargando: true, alumnos: [], elegidos: {}, originales: {}, grupo: '', buscar: '', guardando: false };
+    est.asig = { materiaId: m.id, cargando: true, alumnos: [], elegidos: {}, originales: {}, otra: {}, hermanas: [], grupo: '', buscar: '', guardando: false };
     est.err = ''; est.msg = ''; pintar();
-    Promise.all([cargarAlumnos(), rest('asignaciones?select=matricula&materia_id=eq.' + Number(m.id) + '&limit=5000')]).then(function (r) {
+    var hermanas = otrasVersiones(m), ids = hermanas.map(function (x) { return Number(x.id); });
+    var pedirOtras = ids.length
+      ? Promise.all([rest('asignaciones?select=matricula,materia_id&materia_id=in.(' + ids.join(',') + ')&limit=5000'),
+                     rest('resultados?select=matricula,materia_id&materia_id=in.(' + ids.join(',') + ')&limit=5000')])
+      : Promise.resolve([[], []]);
+    Promise.all([cargarAlumnos(), rest('asignaciones?select=matricula&materia_id=eq.' + Number(m.id) + '&limit=5000'), pedirOtras]).then(function (r) {
       var a = est.asig; if (!a || String(a.materiaId) !== String(m.id)) return;
       a.alumnos = r[0] || [];
+      a.hermanas = hermanas;
       (r[1] || []).forEach(function (x) { a.elegidos[x.matricula] = true; a.originales[x.matricula] = true; });
+      var verDe = {}; hermanas.forEach(function (x) { verDe[x.id] = versionDe(x); });
+      (r[2][0] || []).forEach(function (x) { a.otra[x.matricula] = { version: verDe[x.materia_id] || '?', presento: false }; });
+      (r[2][1] || []).forEach(function (x) { if (a.otra[x.matricula] && verDe[x.materia_id] === a.otra[x.matricula].version) a.otra[x.matricula].presento = true; });
       a.cargando = false; pintar();
     }).catch(function (e) { est.asig = null; fallo(e, 'No se pudieron cargar los alumnos: '); });
   }
@@ -1036,13 +1052,20 @@
     var paso1 = quitar.length
       ? escribirConfirmado(rest, 'asignaciones?select=matricula&materia_id=eq.' + id + '&matricula=in.' + listaIn(quitar), 'DELETE', undefined, quitar.length)
       : Promise.resolve();
+    // Quien ya tenía OTRA versión de este examen se mueve: primero se quita de esa versión y luego se asigna a esta.
+    var mover = agregar.filter(function (x) { return a.otra[x]; });
+    var idsHermanas = (a.hermanas || []).map(function (x) { return Number(x.id); });
     paso1.then(function () {
+      return mover.length && idsHermanas.length
+        ? escribirConfirmado(rest, 'asignaciones?select=matricula&materia_id=in.(' + idsHermanas.join(',') + ')&matricula=in.' + listaIn(mover), 'DELETE', undefined, mover.length)
+        : null;
+    }).then(function () {
       return agregar.length
         ? escribirConfirmado(rest, 'asignaciones?select=matricula', 'POST', agregar.map(function (x) { return { matricula: x, materia_id: id }; }), agregar.length)
         : null;
     }).then(function () {
       est.ocupado = ''; est.asig = null;
-      est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s).';
+      est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s)' + (mover.length ? ', ' + mover.length + ' movida(s) desde otra versión' : '') + '.';
       avisoFila(m, est.msg, false);
       pintar();
     }).catch(function (e) { a.guardando = false; avisoFila(m, 'No se pudieron guardar las asignaciones: ' + ((e && e.message) || e), true); fallo(e, 'No se pudieron guardar las asignaciones: '); });
@@ -1051,6 +1074,7 @@
     var a = est.asig;
     var caja = h('div', { style: 'margin:8px 0;padding:10px;border:1px solid var(--line, #cbd5e1);border-radius:8px' });
     caja.appendChild(h('b', { text: 'Alumnos asignados a «' + m.nombre + '»' }));
+    if (a.hermanas && a.hermanas.length) caja.appendChild(h('p', { 'class': 'helptext', text: 'Este examen tiene ' + (a.hermanas.length + 1) + ' versiones (' + [versionDe(m)].concat(a.hermanas.map(versionDe)).sort().join(', ') + '). Cada alumno solo puede tener una: si marcas a alguien que ya tiene otra versión, se mueve a esta al guardar. El alumno ve y presenta solo su versión, y esa es la calificación que se captura.' }));
     if (a.cargando) { caja.appendChild(h('p', { 'class': 'helptext', text: 'Cargando alumnos...' })); return caja; }
     if (!a.alumnos.length) { caja.appendChild(h('p', { 'class': 'empty', text: 'No hay alumnos activos en Supabase (tabla «alumnos»).' })); return caja; }
     var grupos = [];
@@ -1078,10 +1102,13 @@
     ]));
     var lista = h('div', { style: 'max-height:300px;overflow:auto;margin:10px 0;border:1px solid var(--line, #cbd5e1);border-radius:6px' });
     visibles.forEach(function (x) {
+      var otra = a.otra[x.matricula];
       var cb = h('input', { type: 'checkbox' }); cb.checked = !!a.elegidos[x.matricula];
-      cb.addEventListener('change', function () { if (cb.checked) a.elegidos[x.matricula] = true; else delete a.elegidos[x.matricula]; actualizaContador(); });
-      lista.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line, #e2e8f0);cursor:pointer' }, [
-        cb, h('span', { text: x.nombre + ' · ' + x.matricula + (x.grupo ? ' · ' + x.grupo : '') })
+      var nota = otra ? h('span', { 'class': 'exa-badge', text: 'Tiene Versión ' + otra.version + (otra.presento ? ' · ya la presentó' : '') }) : null;
+      cb.addEventListener('change', function () { if (cb.checked) a.elegidos[x.matricula] = true; else delete a.elegidos[x.matricula]; actualizaContador(); pintar(); });
+      lista.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line, #e2e8f0);cursor:pointer' }, [
+        cb, h('span', { text: x.nombre + ' · ' + x.matricula + (x.grupo ? ' · ' + x.grupo : '') }), nota,
+        otra && a.elegidos[x.matricula] && !a.originales[x.matricula] ? h('span', { 'class': 'helptext', style: 'margin:0', text: '→ se moverá a esta versión al guardar' }) : null
       ]));
     });
     if (!visibles.length) lista.appendChild(h('p', { 'class': 'empty', text: 'Ningún alumno coincide con el filtro.' }));
