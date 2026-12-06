@@ -142,6 +142,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-06 17:50 (México) — Pestaña Exámenes rediseñada + ver y editar preguntas
+
+- **Pedido:** mejorar la organización y el diseño de la pestaña Exámenes y poder ver y editar las preguntas de cada examen.
+- **Organización (`supabase-examenes.js`, `styles.css`):** sub-pestañas «Mis exámenes» (primera) y «Subir examen» como selector; la app recuerda la última. «Mis exámenes» agrupa por materia (INGLÉS I, INGLÉS VI…) y ordena por unidad, tipo y versión; tiene buscador, filtro por materia y filtros por estado con conteo (Abiertos, Programados, Cerrados, Desactivados). Cada examen muestra estado con color, horario compacto y cuántas preguntas, asignados y resultados tiene. «Ajustes» abre los controles de antes (fechas, asignados, activar, eliminar).
+- **Preguntas:** botón «Preguntas» en cada examen: lista agrupada por sección, con la respuesta correcta marcada y la lectura o el video desplegables. Se puede editar texto, opciones (2 a 6), respuesta correcta, sección y lectura/video; agregar preguntas nuevas; y desactivar/activar (no se borran). Si el examen ya tiene resultados se avisa que corregir no recalcula calificaciones guardadas.
+- **Probado:** en Chrome con datos de ejemplo (escritorio y celular): lista, filtros, ajustes, ver, editar y validaciones. No se probó contra Supabase real.
+
 ### 2026-12-03 16:45 (México) — Calificaciones: el examen automático usa el MEJOR puntaje, no el más reciente
 
 - **Falla:** Becerra López Sarai (7B) tenía 35/40 en la Versión C y 0/40 «agotado» en la Versión B; al reconocerse ya la «Versión B», la app tomó el más reciente (0) y lo publicó, pisando 2.63 con 0.00.

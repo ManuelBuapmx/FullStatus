@@ -261,3 +261,71 @@ ul.escuelas .escuela-entrar{flex:1 1 220px;text-align:left;font-weight:600;}
 /* --- Historial: alumnos que van a remedial por faltas --- */
 table.matriz tr.fila-remedial td, table.matriz tr.fila-remedial td:first-child{background:#fef2f2;}
 .etiqueta-remedial{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--falta);color:#fff;font-size:.66rem;font-weight:700;vertical-align:middle;}
+
+/* ===== Pestaña Exámenes (rediseño 6/dic/2026) ===== */
+input[type=datetime-local], input[type=search]{min-height:44px;font-family:inherit;font-size:0.95rem;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink);}
+.exa-tabs{display:inline-flex;gap:4px;padding:4px;margin:4px 0 16px;background:#e2e8f0;border-radius:calc(var(--radius) + 2px);}
+.exa-tab{border:0;background:transparent;color:var(--ink-soft);font-weight:600;font-size:.94rem;padding:9px 18px;min-height:40px;border-radius:var(--radius);cursor:pointer;}
+.exa-tab:hover{color:var(--ink);}
+.exa-tab.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(15,23,42,.14);}
+.exa-cabecera{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.exa-filtros{display:grid;grid-template-columns:minmax(200px,2fr) minmax(180px,1fr);gap:12px;margin-top:14px;}
+.exa-filtros .field{margin-bottom:0;}
+.exa-chips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px;}
+.exa-chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 14px;min-height:36px;font-size:.86rem;cursor:pointer;font-variant-numeric:tabular-nums;}
+.exa-chip:hover{border-color:var(--ink-soft);}
+.exa-chip.on{background:var(--brand-primary);border-color:var(--brand-primary);color:#fff;}
+.exa-grupo{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:22px 0 6px;padding-bottom:6px;border-bottom:2px solid var(--brand-accent);}
+.exa-grupo h3{margin:0;font-size:1.05rem;font-weight:800;letter-spacing:.01em;}
+.exa-grupo-cuenta{color:var(--ink-soft);font-size:.84rem;}
+.exa-fila{border-bottom:1px solid #e2e8f0;}
+.exa-item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:12px 4px;}
+.exa-item.apagado .exa-item-titulo b{color:var(--ink-soft);}
+.exa-item.abierto{background:#f8fafc;}
+.exa-item-titulo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.exa-item-titulo b{font-size:.98rem;}
+.exa-item-meta{color:var(--ink-soft);font-size:.83rem;margin-top:2px;font-variant-numeric:tabular-nums;}
+.exa-item-acciones{display:flex;gap:8px;}
+.exa-item-acciones .btn{padding:8px 14px;min-height:40px;font-size:.88rem;}
+.exa-badge{display:inline-block;font-size:.74rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:#92400e;}
+.exa-estado{display:inline-block;min-width:104px;text-align:center;font-size:.8rem;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid transparent;}
+.exa-estado-abierto{background:#dcfce7;color:#166534;border-color:#bbf7d0;}
+.exa-estado-programado{background:#dbeafe;color:#1e40af;border-color:#bfdbfe;}
+.exa-estado-cerrado{background:#fee2e2;color:#991b1b;border-color:#fecaca;}
+.exa-estado-desactivado{background:#f1f5f9;color:#64748b;border-color:#e2e8f0;}
+.exa-detalle{padding:6px 14px 14px;margin:0 0 10px;background:#f8fafc;border-left:3px solid var(--brand-accent);border-radius:0 0 var(--radius) var(--radius);}
+.exa-detalle .row{margin-top:8px;}
+.exa-aviso{margin:8px 0;padding:8px 12px;border-radius:var(--radius);background:#f0fdf4;color:#166534;font-weight:600;font-size:.9rem;}
+.exa-aviso.error{background:#fef2f2;color:#991b1b;}
+.exa-barra{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0 6px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:var(--radius);}
+.exa-resumen{font-weight:700;flex:1 1 auto;}
+.exa-check{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;color:var(--ink-soft);cursor:pointer;}
+.exa-seccion{margin:22px 0 8px;font-size:.82rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);}
+.exa-preg{border:1px solid #e2e8f0;border-radius:var(--radius);padding:12px 14px;margin-bottom:10px;background:var(--surface);}
+.exa-preg.inactiva{background:#f8fafc;opacity:.75;}
+.exa-preg-cab{display:flex;align-items:center;gap:8px;}
+.exa-num{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:999px;background:var(--brand-primary);color:#fff;font-weight:700;font-size:.85rem;font-variant-numeric:tabular-nums;}
+.exa-preg-texto{margin:10px 0 8px;font-weight:600;white-space:pre-wrap;}
+.exa-ops{list-style:none;margin:0;padding:0;display:grid;gap:6px;}
+.exa-op{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;border-radius:6px;background:#f8fafc;font-size:.93rem;}
+.exa-op.ok{background:#f0fdf4;box-shadow:inset 3px 0 0 var(--presente);}
+.exa-letra{flex:0 0 auto;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:#e2e8f0;font-weight:700;font-size:.78rem;}
+.exa-op.ok .exa-letra, .exa-ed-op.ok .exa-letra{background:var(--presente);color:#fff;}
+.exa-ok{margin-left:auto;color:var(--presente);font-weight:700;font-size:.8rem;white-space:nowrap;}
+.exa-ctx{margin-top:8px;}
+.exa-ctx-btn{border:0;background:none;padding:2px 0;color:var(--justificada);font-weight:600;font-size:.86rem;cursor:pointer;}
+.exa-ctx-texto{margin-top:6px;padding:10px 12px;background:#f8fafc;border-left:3px solid var(--line);white-space:pre-wrap;font-size:.9rem;max-height:260px;overflow:auto;}
+button.btn.exa-mini{padding:6px 12px;min-height:34px;font-size:.82rem;}
+.exa-editor{border-color:var(--brand-accent);box-shadow:0 0 0 3px var(--accent-soft);}
+.exa-ed-op{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+.exa-ed-op input[type=radio]{width:18px;height:18px;accent-color:var(--presente);flex:0 0 auto;}
+.exa-ed-op input[type=text]{flex:1 1 auto;min-height:40px;}
+.exa-ed-dos{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+@media (max-width:760px){
+  .exa-filtros, .exa-ed-dos{grid-template-columns:1fr;}
+  .exa-item{grid-template-columns:1fr auto;}
+  .exa-item-acciones{grid-column:1 / -1;}
+  .exa-tabs{display:flex;}
+  .exa-tab{flex:1;}
+}
+.exa-ctx a{display:block;margin-top:4px;word-break:break-all;}

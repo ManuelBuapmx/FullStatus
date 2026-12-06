@@ -22,7 +22,8 @@
    - Subida segura: al reemplazar un examen primero se insertan las preguntas nuevas
      DESACTIVADAS, luego se desactivan las anteriores y al final se activan las nuevas. Si algo
      falla a la mitad, el alumno nunca se queda sin examen (admin.html desactivaba primero).
-   - La respuesta correcta solo se ENVÍA; este módulo nunca la vuelve a leer de la base.
+   - La respuesta correcta solo se lee en «Mis exámenes → Preguntas» (6/dic/2026), con sesión de administrador, para ver y
+     corregir preguntas. Editar no recalcula resultados ya guardados; las preguntas se desactivan, nunca se borran desde aquí.
    - Una materia nueva se crea ACTIVA (Supabase la activa sola con un trigger) y aparece de inmediato en
      FullStatus Student; fijar su horario o asignaciones se sigue haciendo en el panel de administración (admin.html).
    - No usa alert()/confirm()/prompt() (Electron): la confirmación va dentro de la pestaña.
@@ -530,7 +531,10 @@
     unidad: (Number(borrador.unidad) >= 1 && Number(borrador.unidad) <= MAX_UNIDADES) ? String(Number(borrador.unidad)) : '1',
     tipo: TIPOS_EXAMEN.indexOf(borrador.tipo) >= 0 ? borrador.tipo : 'Ordinario',
     version: VERSIONES.indexOf(borrador.version) >= 0 ? borrador.version : 'A',
-    sub: 'subir',                             // sub-pestaña visible: 'subir' (pasos 1-4) o 'admin' (administrar)
+    sub: (function () { try { return localStorage.getItem('fsExamenesSub') === 'subir' ? 'subir' : 'admin'; } catch (e) { return 'admin'; } })(), // sub-pestaña: 'admin' (Mis exámenes) o 'subir'
+    filtro: { texto: '', materia: '', estado: 'Todos' },   // filtros de «Mis exámenes»
+    resumen: null,                            // conteos por examen: { [id]: { activas, total, asignados, resultados } }
+    preg: null,                               // visor/editor de preguntas abierto: { materia, filas, editando, borrador, ... }
     admEditando: {},                          // ids de materias con sus controles desplegados en «Administrar»
     materiaId: '',                            // id de la materia DESTINO en Supabase ('' si todavía no existe)
     existentes: null,                         // preguntas de la materia destino (id, orden, activa, texto, seccion)
@@ -655,8 +659,8 @@
   function refrescar() {
     if (!haySesion()) { pintar(); return Promise.resolve(); }
     est.ocupado = 'Cargando materias...'; pintar();
-    return cargarMaterias().then(function () { asegurarMateria(); return actualizarDestino(); })
-      .then(function () { est.ocupado = ''; pintar(); }).catch(function (e) { fallo(e, ''); });
+    return cargarMaterias().then(function () { asegurarMateria(); return Promise.all([actualizarDestino(), cargarResumen()]); })
+      .then(function () { est.ocupado = ''; if (est.preg) { var mm = est.materias.find(function (x) { return String(x.id) === String(est.preg.materia.id); }); if (mm) est.preg.materia = mm; } pintar(); }).catch(function (e) { fallo(e, ''); });
   }
 
   // Muestra el error (o el aviso de falta de conexión) y repinta.
@@ -682,7 +686,7 @@
   function vistaSesion() {
     var tarjeta = h('div', { 'class': 'card' }, [
       h('h2', { text: 'Exámenes para FullStatus Student' }),
-      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Sube aquí el examen pegando su script. La sesión es la misma de «☁ Alumnos» (cuenta de administrador de Supabase). Para subir se necesita internet; analizar el script no.' })
+      h('p', { 'class': 'helptext', style: 'margin-top:0', text: 'Para ver, programar, editar y subir exámenes inicia sesión con la cuenta de administrador (la misma de «☁ Alumnos»).' })
     ]);
     if (!listoSupabase()) {
       tarjeta.appendChild(h('p', { style: 'color:var(--falta)', text: 'Falta cargar supabase-asistencias.js antes que supabase-examenes.js (revisa index.html).' }));
@@ -1089,26 +1093,166 @@
     ]));
     return caja;
   }
+  // --- Lista de exámenes (rediseño 6/dic/2026) ---------------------------------------------------
+  // PRISMAL MESH. Los exámenes se agrupan por MATERIA (INGLÉS I, INGLÉS VI...) y dentro de cada materia por
+  // unidad, tipo y versión. Arriba hay buscador y filtros por estado. Cada fila muestra estado, horario y
+  // cuántas preguntas, asignados y resultados tiene; «Preguntas» abre el visor/editor y «Ajustes» las fechas,
+  // asignaciones, activar/desactivar y eliminar (los mismos controles de antes).
+  var ORDEN_TIPO = { 'Ordinario': 1, 'Remedial': 2, 'Extraordinario 1': 3, 'Extraordinario 2': 4, 'Extraordinario 3': 5, 'Prueba': 6, 'Otros': 7 };
+  function tipoDeExamen(m) {
+    var n = clave(m.nombre);
+    for (var i = 1; i < TIPOS_EXAMEN.length; i++) if (n.indexOf(' · ' + clave(TIPOS_EXAMEN[i])) >= 0) return TIPOS_EXAMEN[i];
+    return / unidad [0-9]+/.test(n) ? 'Ordinario' : 'Otros';
+  }
+  function numUnidad(m) { var r = /unidad\s*([0-9]+)/i.exec(m.nombre || ''); return r ? +r[1] : 0; }
+  function versionDe(m) { var r = /versi[oó]n\s*([a-z])\b/i.exec(m.nombre || ''); return r ? r[1].toUpperCase() : 'A'; }
+  function fechaCorta(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+  function horaCorta(iso) { var d = new Date(iso); return d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }); }
+  function textoHorario(m) {
+    if (!m.abre_en && !m.cierra_en) return 'Sin horario (abierto mientras esté activo)';
+    if (m.abre_en && m.cierra_en) {
+      var a = new Date(m.abre_en), c = new Date(m.cierra_en);
+      var mismoDia = a.toDateString() === c.toDateString();
+      return fechaCorta(m.abre_en) + ' → ' + (mismoDia ? horaCorta(m.cierra_en) : fechaCorta(m.cierra_en));
+    }
+    return m.abre_en ? 'Desde ' + fechaCorta(m.abre_en) : 'Hasta ' + fechaCorta(m.cierra_en);
+  }
+
+  // Conteos por examen: preguntas activas/total, alumnos asignados y resultados. Si algo falla no estorba:
+  // la lista se dibuja igual, solo sin esos números.
+  function cargarResumen() {
+    function contar(ruta) {
+      return rest(ruta).then(function (f) { return Array.isArray(f) ? f : []; }, function (e) { if (e && e.sinSesion) throw e; return []; });
+    }
+    return Promise.all([
+      contar('preguntas?select=materia_id,activa&limit=20000'),
+      contar('asignaciones?select=materia_id&limit=50000'),
+      contar('resultados?select=materia_id&limit=50000')
+    ]).then(function (r) {
+      var c = {};
+      function de(id) { return c[id] || (c[id] = { activas: 0, total: 0, asignados: 0, resultados: 0 }); }
+      r[0].forEach(function (p) { if (p.materia_id == null) return; var x = de(p.materia_id); x.total++; if (p.activa) x.activas++; });
+      r[1].forEach(function (a) { if (a.materia_id != null) de(a.materia_id).asignados++; });
+      r[2].forEach(function (a) { if (a.materia_id != null) de(a.materia_id).resultados++; });
+      est.resumen = c;
+    });
+  }
+
+  function chipEstado(estado) {
+    return h('span', { 'class': 'exa-estado exa-estado-' + sinAcentos(estado), text: estado });
+  }
+
   function filaAdministrar(m) {
     var editando = !!est.admEditando[m.id] || (est.asig && String(est.asig.materiaId) === String(m.id)) || est.eliminando === m.id;
-    var estadoFila = estadoDeMateria(m);
-    var colorEstado = estadoFila === 'Abierto' ? 'var(--presente)' : estadoFila === 'Cerrado' ? 'var(--falta)' : 'var(--ink-soft)';
-    var cabecera = h('div', { style: 'display:grid;grid-template-columns:minmax(180px,2fr) 110px minmax(150px,1.3fr) minmax(150px,1.3fr) auto;gap:10px;align-items:center' }, [
-      h('b', { text: m.nombre }),
-      h('span', { style: 'font-weight:700;color:' + colorEstado, text: estadoFila }),
-      h('span', { 'class': 'helptext', style: 'margin:0', text: 'Abre: ' + textoFecha(m.abre_en) }),
-      h('span', { 'class': 'helptext', style: 'margin:0', text: 'Cierra: ' + textoFecha(m.cierra_en) }),
-      boton(editando ? 'Cerrar' : 'Editar', 'secondary', function () {
-        if (editando) { delete est.admEditando[m.id]; if (est.asig && String(est.asig.materiaId) === String(m.id)) est.asig = null; est.eliminando = null; }
-        else est.admEditando[m.id] = true;
-        pintar();
-      })
+    var estado = estadoDeMateria(m);
+    var tipo = tipoDeExamen(m), ver = versionDe(m), un = numUnidad(m);
+    var r = est.resumen ? (est.resumen[m.id] || { activas: 0, total: 0, asignados: 0, resultados: 0 }) : null;
+    var titulo = (un ? 'Unidad ' + un : m.nombre) + (tipo !== 'Otros' ? ' · ' + tipo : '');
+    var meta = [];
+    if (r) {
+      meta.push(r.activas + ' pregunta' + (r.activas === 1 ? '' : 's') + (r.total > r.activas ? ' (+' + (r.total - r.activas) + ' inactivas)' : ''));
+      if (m.solo_asignados) meta.push(r.asignados + ' asignado' + (r.asignados === 1 ? '' : 's'));
+      meta.push(r.resultados + ' resultado' + (r.resultados === 1 ? '' : 's'));
+    } else if (m.solo_asignados) meta.push('Solo asignados');
+    if (!m.solo_asignados) meta.push('Visible para todos');
+
+    var item = h('div', { 'class': 'exa-item' + (editando ? ' abierto' : '') + (estado === 'Desactivado' ? ' apagado' : '') }, [
+      h('div', { 'class': 'exa-item-principal' }, [
+        h('div', { 'class': 'exa-item-titulo' }, [
+          h('b', { text: titulo }),
+          ver !== 'A' ? h('span', { 'class': 'exa-badge', text: 'Versión ' + ver }) : null,
+          tipo === 'Otros' && un ? h('span', { 'class': 'exa-badge', text: m.nombre }) : null
+        ]),
+        h('div', { 'class': 'exa-item-meta', text: textoHorario(m) }),
+        meta.length ? h('div', { 'class': 'exa-item-meta', text: meta.join(' · ') }) : null
+      ]),
+      chipEstado(estado),
+      h('div', { 'class': 'exa-item-acciones' }, [
+        boton('Preguntas', '', function () { abrirPreguntas(m); }),
+        boton(editando ? 'Cerrar' : 'Ajustes', 'secondary', function () {
+          if (editando) { delete est.admEditando[m.id]; if (est.asig && String(est.asig.materiaId) === String(m.id)) est.asig = null; est.eliminando = null; }
+          else est.admEditando[m.id] = true;
+          pintar();
+        })
+      ])
     ]);
-    var avisoCompacto = (est.admAviso && String(est.admAviso.id) === String(m.id) && !editando)
-      ? h('p', { style: 'margin:6px 0 0;font-weight:600;color:' + (est.admAviso.error ? 'var(--falta)' : 'var(--presente)'), text: (est.admAviso.error ? '' : '✓ ') + est.admAviso.texto }) : null;
-    if (!editando) return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:8px 0' }, [cabecera, avisoCompacto]);
-    return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:8px 0;background:var(--accent-soft, transparent)' }, [cabecera, filaAdministrarDetalle(m)]);
+    var aviso = (est.admAviso && String(est.admAviso.id) === String(m.id) && !editando)
+      ? h('p', { 'class': 'exa-aviso' + (est.admAviso.error ? ' error' : ''), text: (est.admAviso.error ? '' : '✓ ') + est.admAviso.texto }) : null;
+    return h('div', { 'class': 'exa-fila' }, [item, aviso, editando ? h('div', { 'class': 'exa-detalle' }, [filaAdministrarDetalle(m)]) : null]);
   }
+
+  function vistaAdministrar() {
+    var f = est.filtro;
+    var det = h('div', { 'class': 'card' });
+    det.appendChild(h('div', { 'class': 'exa-cabecera' }, [
+      h('h2', { style: 'margin:0', text: 'Mis exámenes' }),
+      boton('Recargar', 'secondary', function () { est.msg = ''; refrescar(); })
+    ]));
+    if (!est.materias.length) { det.appendChild(h('p', { 'class': 'empty', text: 'Todavía no hay exámenes en Supabase. Usa «Subir examen» para crear el primero.' })); return det; }
+
+    // Barra de filtros: texto, materia y estado (con cuántos hay de cada uno).
+    var bases = [];
+    est.materias.forEach(function (m) { var b = baseDeExamen(m.nombre) || m.nombre; if (bases.indexOf(b) < 0) bases.push(b); });
+    bases.sort(function (a, b) { return clave(a) < clave(b) ? -1 : 1; });
+    var buscar = h('input', { type: 'text', id: 'exaBuscar', placeholder: 'Buscar examen…', value: f.texto });
+    buscar.addEventListener('input', function () { f.texto = buscar.value; pintarLista(); });
+    var selMat = h('select', { id: 'exaFiltroMateria' });
+    selMat.appendChild(h('option', { value: '', text: 'Todas las materias' }));
+    bases.forEach(function (b) { selMat.appendChild(h('option', { value: b, text: b })); });
+    selMat.value = f.materia;
+    selMat.addEventListener('change', function () { f.materia = selMat.value; pintarLista(); });
+    det.appendChild(h('div', { 'class': 'exa-filtros' }, [
+      h('div', { 'class': 'field' }, [h('label', { 'for': 'exaBuscar', text: 'Buscar' }), buscar]),
+      h('div', { 'class': 'field' }, [h('label', { 'for': 'exaFiltroMateria', text: 'Materia' }), selMat])
+    ]));
+    var chips = h('div', { 'class': 'exa-chips', role: 'group', 'aria-label': 'Filtrar por estado' });
+    det.appendChild(chips);
+    var lista = h('div');
+    det.appendChild(lista);
+    det.appendChild(h('p', { 'class': 'helptext', text: 'Las fechas se muestran en la hora de esta computadora. Si un alumno tiene su propia asignación con fechas, esas fechas mandan sobre las del examen.' }));
+
+    function pasaTexto(m) {
+      var t = sinAcentos(f.texto).trim();
+      return !t || t.split(/\s+/).every(function (p) { return sinAcentos(m.nombre).indexOf(p) >= 0; });
+    }
+    function pintarLista() {
+      // Conteo por estado con los filtros de texto y materia ya aplicados.
+      var base = est.materias.filter(function (m) { return pasaTexto(m) && (!f.materia || (baseDeExamen(m.nombre) || m.nombre) === f.materia); });
+      var cuenta = { Todos: base.length, Abierto: 0, Programado: 0, Cerrado: 0, Desactivado: 0 };
+      base.forEach(function (m) { cuenta[estadoDeMateria(m)]++; });
+      chips.textContent = '';
+      [['Todos', 'Todos'], ['Abierto', 'Abiertos'], ['Programado', 'Programados'], ['Cerrado', 'Cerrados'], ['Desactivado', 'Desactivados']].forEach(function (e) {
+        var b = h('button', { type: 'button', 'class': 'exa-chip' + (f.estado === e[0] ? ' on' : ''), 'aria-pressed': f.estado === e[0] ? 'true' : 'false', text: e[1] + ' ' + cuenta[e[0]] });
+        b.addEventListener('click', function () { f.estado = e[0]; pintarLista(); });
+        chips.appendChild(b);
+      });
+      var vis = base.filter(function (m) { return f.estado === 'Todos' || estadoDeMateria(m) === f.estado; });
+      lista.textContent = '';
+      if (!vis.length) { lista.appendChild(h('p', { 'class': 'empty', text: 'Ningún examen coincide con los filtros.' })); return; }
+      var porBase = {};
+      vis.forEach(function (m) { var b = baseDeExamen(m.nombre) || m.nombre; (porBase[b] = porBase[b] || []).push(m); });
+      Object.keys(porBase).sort(function (a, b) { return clave(a) < clave(b) ? -1 : 1; }).forEach(function (b) {
+        var ex = porBase[b];
+        ex.sort(function (x, y) {
+          return numUnidad(x) - numUnidad(y) || ORDEN_TIPO[tipoDeExamen(x)] - ORDEN_TIPO[tipoDeExamen(y)] || (versionDe(x) < versionDe(y) ? -1 : versionDe(x) > versionDe(y) ? 1 : 0);
+        });
+        var abiertos = ex.filter(function (m) { return estadoDeMateria(m) === 'Abierto'; }).length;
+        lista.appendChild(h('div', { 'class': 'exa-grupo' }, [
+          h('h3', { text: b }),
+          h('span', { 'class': 'exa-grupo-cuenta', text: ex.length + (ex.length === 1 ? ' examen' : ' exámenes') + (abiertos ? ' · ' + abiertos + ' abierto' + (abiertos === 1 ? '' : 's') + ' ahora' : '') })
+        ]));
+        ex.forEach(function (m) { lista.appendChild(filaAdministrar(m)); });
+      });
+    }
+    pintarLista();
+    return det;
+  }
+
   function filaAdministrarDetalle(m) {
     // Lo que el profesor cambió y todavía no guardó se conserva en est.admBorrador: cada repintado de la
     // pestaña (abrir la lista de alumnos, filtrar, etc.) vuelve a dibujar estos campos y, sin esto, se perdían.
@@ -1130,7 +1274,7 @@
       }),
       boton('Quitar fechas', 'secondary', function () { guardarMateria(m, { abre_en: null, cierra_en: null }, '«' + m.nombre + '» quedó sin fechas de apertura ni cierre.'); }),
       boton(m.activa ? 'Desactivar' : 'Activar', 'secondary', function () { guardarMateria(m, { activa: !m.activa }, '«' + m.nombre + '» ' + (m.activa ? 'desactivada' : 'activada') + '.'); }),
-      boton('Eliminar', 'secondary', function () { est.eliminando = m.id; pintar(); })
+      boton('Eliminar', 'danger', function () { est.eliminando = m.id; pintar(); })
     ];
     var partes = [
       h('div', { 'class': 'row' }, [
@@ -1157,54 +1301,225 @@
         boton('Cancelar', 'secondary', function () { est.eliminando = null; pintar(); })
       ]));
     }
-    return h('div', { style: 'border-top:1px solid var(--borde, #e0e0e0);padding:10px 0' }, partes);
+    return h('div', {}, partes);
   }
-  function vistaAdministrar() {
-    var det = h('div', { 'class': 'card' });
-    det.appendChild(h('h2', { text: 'Administrar exámenes · ' + est.materias.length }));
-    det.appendChild(h('p', { 'class': 'helptext', text: 'Programa cuándo se abre y se cierra cada examen (hora de esta computadora), actívalo o desactívalo, o elimínalo. Si asignas un examen a un alumno en el panel de administración, las fechas de esa asignación mandan.' }));
-    if (!est.materias.length) det.appendChild(h('p', { 'class': 'empty', text: 'Todavía no hay exámenes en Supabase.' }));
-    var grupos = {};
-    function tipoDeExamen(m) {
-      var n = clave(m.nombre);
-      for (var i = 1; i < TIPOS_EXAMEN.length; i++) if (n.indexOf(' \u00b7 ' + clave(TIPOS_EXAMEN[i])) >= 0) return TIPOS_EXAMEN[i];
-      return / unidad [0-9]+/.test(n) ? 'Ordinario' : 'Otros';
-    }
-    function numUnidad(m) { var r = /unidad\s*([0-9]+)/i.exec(m.nombre || ''); return r ? +r[1] : 0; }
-    est.materias.forEach(function (m) { var t = tipoDeExamen(m); (grupos[t] = grupos[t] || []).push(m); });
-    TIPOS_EXAMEN.concat(['Otros']).forEach(function (t) {
-      var lista = grupos[t];
-      if (!lista) return;
-      lista.sort(function (a, b) {
-        var ba = clave(baseDeExamen(a.nombre)), bb = clave(baseDeExamen(b.nombre));
-        return ba < bb ? -1 : ba > bb ? 1 : numUnidad(a) - numUnidad(b) || (a.nombre < b.nombre ? -1 : a.nombre > b.nombre ? 1 : 0);
-      });
-      det.appendChild(h('h3', { style: 'margin:16px 0 4px;color:var(--brand-accent)', text: (t === 'Ordinario' ? 'Ordinarios' : t === 'Remedial' ? 'Remediales' : t === 'Otros' ? 'Otros' : t === 'Prueba' ? 'Pruebas de práctica' : t === 'Extraordinario 1' ? 'Extraordinarios 1' : t === 'Extraordinario 2' ? 'Extraordinarios 2' : 'Extraordinarios 3') + ' · ' + lista.length }));
-      lista.forEach(function (m) { det.appendChild(filaAdministrar(m)); });
+  // --- Ver y editar preguntas de un examen ---------------------------------------------------------
+  // Se leen TODAS las columnas (también la respuesta correcta): solo lo ve el administrador. Editar no
+  // recalcula resultados ya guardados; por eso, si el examen ya tiene resultados, se avisa antes.
+  // Las preguntas nunca se borran desde aquí: se desactivan (el alumno deja de verlas) y se pueden reactivar.
+  function abrirPreguntas(m) {
+    est.preg = { materia: m, cargando: true, filas: [], editando: null, borrador: null, guardando: false, verInactivas: false, aviso: null, abiertas: {} };
+    est.err = ''; est.msg = '';
+    pintar();
+    window.scrollTo && window.scrollTo(0, 0);
+    return cargarPreguntas();
+  }
+  function cargarPreguntas() {
+    var p = est.preg;
+    return rest('preguntas?select=id,orden,activa,texto,opciones,correcta,contexto,seccion&materia_id=eq.' + Number(p.materia.id) + '&order=orden.asc,id.asc')
+      .then(function (filas) { if (est.preg !== p) return; p.filas = filas || []; p.cargando = false; pintar(); })
+      .catch(function (e) { if (est.preg === p) p.cargando = false; fallo(e, 'No se pudieron cargar las preguntas: '); });
+  }
+  function nombreParte(seccion) {
+    var s = String(seccion || '').replace(/^\s*unidad\s*[0-9]+\s*[·:-]?\s*/i, '').trim();
+    return s || 'Sin sección';
+  }
+  function idVideo(ctx) { return ctx ? extraerIdYoutube(ctx) : null; }
+  var LETRAS = 'ABCDEFGH';
+
+  function vistaPreguntas() {
+    var p = est.preg, m = p.materia;
+    var r = (est.resumen || {})[m.id];
+    var caja = h('div', { 'class': 'card' });
+    caja.appendChild(h('div', { 'class': 'exa-cabecera' }, [
+      boton('‹ Volver a mis exámenes', 'secondary', function () { est.preg = null; est.msg = ''; est.err = ''; cargarResumen().then(pintar, pintar); pintar(); }),
+      chipEstado(estadoDeMateria(m))
+    ]));
+    caja.appendChild(h('h2', { style: 'margin:12px 0 2px', text: m.nombre }));
+    caja.appendChild(h('p', { 'class': 'helptext', style: 'margin-top:0', text: textoHorario(m) }));
+    if (p.cargando) { caja.appendChild(h('p', { 'class': 'empty', text: 'Cargando preguntas…' })); return caja; }
+
+    var activas = p.filas.filter(function (q) { return q.activa; }).length, inactivas = p.filas.length - activas;
+    var res = r ? r.resultados : 0;
+    if (res) caja.appendChild(h('p', { 'class': 'exa-aviso error', text: '⚠ Este examen ya tiene ' + res + ' resultado(s). Corregir una pregunta no recalcula las calificaciones ya guardadas; afecta solo a quien lo presente después. No cambies el orden de las opciones si alguien ya lo contestó.' }));
+
+    var verIn = h('input', { type: 'checkbox', id: 'exaVerInactivas' }); verIn.checked = p.verInactivas;
+    verIn.addEventListener('change', function () { p.verInactivas = verIn.checked; pintar(); });
+    caja.appendChild(h('div', { 'class': 'exa-barra' }, [
+      h('span', { 'class': 'exa-resumen', text: activas + ' pregunta' + (activas === 1 ? '' : 's') + ' activa' + (activas === 1 ? '' : 's') + (inactivas ? ' · ' + inactivas + ' inactiva' + (inactivas === 1 ? '' : 's') : '') }),
+      inactivas ? h('label', { 'class': 'exa-check', 'for': 'exaVerInactivas' }, [verIn, h('span', { text: 'Mostrar inactivas' })]) : null,
+      boton('+ Agregar pregunta', '', function () { empezarEdicion(null); })
+    ]));
+    if (p.aviso) caja.appendChild(h('p', { 'class': 'exa-aviso' + (p.aviso.error ? ' error' : ''), text: (p.aviso.error ? '' : '✓ ') + p.aviso.texto }));
+    if (p.editando === 'nueva') caja.appendChild(editorPregunta(null));
+
+    var visibles = p.filas.filter(function (q) { return q.activa || p.verInactivas; });
+    if (!visibles.length && p.editando !== 'nueva') { caja.appendChild(h('p', { 'class': 'empty', text: p.filas.length ? 'Todas las preguntas están inactivas. Marca «Mostrar inactivas» para verlas.' : 'Este examen todavía no tiene preguntas. Agrega una o sube el examen desde «Subir examen».' })); return caja; }
+
+    // Agrupado por sección (parte del examen); el número de cada pregunta es el que ve el alumno.
+    var num = 0, numDe = {};
+    p.filas.forEach(function (q) { if (q.activa) numDe[q.id] = ++num; });
+    var secciones = [], porSec = {};
+    visibles.forEach(function (q) { var s = nombreParte(q.seccion); if (!porSec[s]) { porSec[s] = []; secciones.push(s); } porSec[s].push(q); });
+    secciones.forEach(function (s) {
+      caja.appendChild(h('h3', { 'class': 'exa-seccion', text: s + ' · ' + porSec[s].length }));
+      porSec[s].forEach(function (q) { caja.appendChild(p.editando === q.id ? editorPregunta(q) : tarjetaPregunta(q, numDe[q.id])); });
     });
-    return det;
+    return caja;
+  }
+
+  function tarjetaPregunta(q, numero) {
+    var p = est.preg;
+    var opciones = Array.isArray(q.opciones) ? q.opciones : [];
+    var vid = idVideo(q.contexto);
+    var ctx = null;
+    if (q.contexto) {
+      var abierto = !!p.abiertas[q.id];
+      ctx = h('div', { 'class': 'exa-ctx' }, [
+        h('button', { type: 'button', 'class': 'exa-ctx-btn', 'aria-expanded': abierto ? 'true' : 'false', text: (abierto ? '▾ ' : '▸ ') + (vid ? 'Video de YouTube' : 'Lectura / contexto') }),
+        abierto ? (vid ? h('a', { href: 'https://www.youtube.com/watch?v=' + vid, target: '_blank', rel: 'noopener', text: 'https://www.youtube.com/watch?v=' + vid }) : h('div', { 'class': 'exa-ctx-texto', text: q.contexto })) : null
+      ]);
+      ctx.firstChild.addEventListener('click', function () { p.abiertas[q.id] = !abierto; pintar(); });
+    }
+    return h('div', { 'class': 'exa-preg' + (q.activa ? '' : ' inactiva') }, [
+      h('div', { 'class': 'exa-preg-cab' }, [
+        h('span', { 'class': 'exa-num', text: q.activa ? String(numero) : '—' }),
+        !q.activa ? h('span', { 'class': 'exa-badge', text: 'Inactiva' }) : null,
+        h('span', { style: 'flex:1' }),
+        boton('Editar', 'secondary exa-mini', function () { empezarEdicion(q); }),
+        boton(q.activa ? 'Desactivar' : 'Activar', 'secondary exa-mini', function () { guardarPregunta(q, { activa: !q.activa }, q.activa ? 'Pregunta desactivada: los alumnos ya no la verán.' : 'Pregunta activada.'); })
+      ]),
+      ctx,
+      h('p', { 'class': 'exa-preg-texto', text: q.texto }),
+      h('ol', { 'class': 'exa-ops' }, opciones.map(function (o, i) {
+        var ok = i === q.correcta;
+        return h('li', { 'class': 'exa-op' + (ok ? ' ok' : '') }, [
+          h('span', { 'class': 'exa-letra', text: LETRAS.charAt(i) }),
+          h('span', { text: String(o) }),
+          ok ? h('span', { 'class': 'exa-ok', text: '✓ Correcta' }) : null
+        ]);
+      }))
+    ]);
+  }
+
+  function empezarEdicion(q) {
+    var p = est.preg;
+    var ultimaSec = p.filas.length ? p.filas[p.filas.length - 1].seccion : ('Unidad ' + (numUnidad(p.materia) || 1));
+    p.editando = q ? q.id : 'nueva';
+    p.aviso = null;
+    p.borrador = q
+      ? { texto: q.texto, opciones: (q.opciones || []).map(String), correcta: q.correcta, contexto: q.contexto || '', seccion: q.seccion || '', activa: q.activa }
+      : { texto: '', opciones: ['', '', '', ''], correcta: 0, contexto: '', seccion: ultimaSec || '', activa: true };
+    pintar();
+  }
+
+  function editorPregunta(q) {
+    var p = est.preg, b = p.borrador;
+    var idBase = 'exaEd' + (q ? q.id : 'N');
+    var texto = h('textarea', { id: idBase + 'T', rows: '3' }); texto.value = b.texto;
+    texto.addEventListener('input', function () { b.texto = texto.value; });
+    var seccion = h('input', { type: 'text', id: idBase + 'S' }); seccion.value = b.seccion;
+    seccion.addEventListener('input', function () { b.seccion = seccion.value; });
+    var ctx = h('textarea', { id: idBase + 'C', rows: '2', placeholder: 'Opcional: lectura o enlace de YouTube que se muestra antes de la pregunta' }); ctx.value = b.contexto;
+    ctx.addEventListener('input', function () { b.contexto = ctx.value; });
+
+    var filasOp = b.opciones.map(function (o, i) {
+      var radio = h('input', { type: 'radio', name: idBase + 'R', id: idBase + 'R' + i, 'aria-label': 'Marcar ' + LETRAS.charAt(i) + ' como correcta' });
+      radio.checked = b.correcta === i;
+      radio.addEventListener('change', function () { b.correcta = i; pintar(); });
+      var inp = h('input', { type: 'text', id: idBase + 'O' + i, 'aria-label': 'Opción ' + LETRAS.charAt(i) }); inp.value = o;
+      inp.addEventListener('input', function () { b.opciones[i] = inp.value; });
+      var quitar = boton('Quitar', 'secondary exa-mini', function () {
+        b.opciones.splice(i, 1);
+        if (b.correcta === i) b.correcta = 0; else if (b.correcta > i) b.correcta--;
+        pintar();
+      });
+      quitar.disabled = b.opciones.length <= 2;
+      return h('div', { 'class': 'exa-ed-op' + (b.correcta === i ? ' ok' : '') }, [radio, h('span', { 'class': 'exa-letra', text: LETRAS.charAt(i) }), inp, quitar]);
+    });
+    var agregarOp = boton('+ Opción', 'secondary exa-mini', function () { b.opciones.push(''); pintar(); });
+    agregarOp.disabled = b.opciones.length >= 6;
+
+    var guardar = boton(p.guardando ? 'Guardando…' : (q ? 'Guardar cambios' : 'Agregar pregunta'), '', function () {
+      var limpias = b.opciones.map(function (o) { return String(o).trim(); });
+      if (!b.texto.trim()) { p.aviso = { texto: 'Escribe el texto de la pregunta.', error: true }; pintar(); return; }
+      if (limpias.length < 2 || limpias.some(function (o) { return !o; })) { p.aviso = { texto: 'Todas las opciones deben tener texto (mínimo 2).', error: true }; pintar(); return; }
+      if (!(b.correcta >= 0 && b.correcta < limpias.length)) { p.aviso = { texto: 'Marca cuál opción es la correcta.', error: true }; pintar(); return; }
+      var datos = { texto: b.texto.trim(), opciones: limpias, correcta: b.correcta, contexto: b.contexto.trim() || null, seccion: b.seccion.trim() || null };
+      if (q) guardarPregunta(q, datos, 'Pregunta guardada.');
+      else agregarPregunta(datos);
+    });
+    guardar.disabled = p.guardando;
+    return h('div', { 'class': 'exa-preg exa-editor' }, [
+      h('h3', { style: 'margin:0 0 10px;font-size:1rem', text: q ? 'Editar pregunta' : 'Nueva pregunta' }),
+      h('div', { 'class': 'field' }, [h('label', { 'for': idBase + 'T', text: 'Pregunta' }), texto]),
+      h('div', { 'class': 'field' }, [h('label', { text: 'Opciones · marca la correcta' })].concat(filasOp).concat([h('div', {}, [agregarOp])])),
+      h('div', { 'class': 'exa-ed-dos' }, [
+        h('div', { 'class': 'field' }, [h('label', { 'for': idBase + 'S', text: 'Sección (parte del examen)' }), seccion]),
+        h('div', { 'class': 'field' }, [h('label', { 'for': idBase + 'C', text: 'Lectura o video (opcional)' }), ctx])
+      ]),
+      h('div', { 'class': 'row' }, [guardar, boton('Cancelar', 'secondary', function () { p.editando = null; p.borrador = null; p.aviso = null; pintar(); })])
+    ]);
+  }
+
+  function guardarPregunta(q, cambios, aviso) {
+    var p = est.preg;
+    p.guardando = true; p.aviso = null; pintar();
+    return escribirConfirmado(rest, 'preguntas?select=id&id=eq.' + Number(q.id), 'PATCH', cambios, 1).then(function () {
+      for (var k in cambios) q[k] = cambios[k];
+      p.guardando = false; p.editando = null; p.borrador = null; p.aviso = { texto: aviso, error: false };
+      if (est.resumen && est.resumen[p.materia.id] && 'activa' in cambios) est.resumen[p.materia.id].activas += cambios.activa ? 1 : -1;
+      pintar();
+    }).catch(function (e) { p.guardando = false; p.aviso = { texto: 'No se pudo guardar: ' + ((e && e.message) || e), error: true }; pintar(); });
+  }
+  function agregarPregunta(datos) {
+    var p = est.preg;
+    var orden = p.filas.reduce(function (mx, q) { return Math.max(mx, q.orden || 0); }, 0) + 1;
+    var fila = { texto: datos.texto, opciones: datos.opciones, correcta: datos.correcta, contexto: datos.contexto, seccion: datos.seccion, orden: orden, activa: true, materia_id: Number(p.materia.id) };
+    p.guardando = true; p.aviso = null; pintar();
+    return escribirConfirmado(rest, 'preguntas?select=id', 'POST', [fila], 1).then(function (creadas) {
+      fila.id = creadas[0].id;
+      p.filas.push(fila);
+      p.guardando = false; p.editando = null; p.borrador = null; p.aviso = { texto: 'Pregunta agregada al final del examen.', error: false };
+      if (est.resumen) { var r = est.resumen[p.materia.id] || (est.resumen[p.materia.id] = { activas: 0, total: 0, asignados: 0, resultados: 0 }); r.activas++; r.total++; }
+      pintar();
+    }).catch(function (e) { p.guardando = false; p.aviso = { texto: 'No se pudo agregar: ' + ((e && e.message) || e), error: true }; pintar(); });
   }
 
   // Repinta TODA la pestaña. El texto del script se conserva porque cada tecla lo guarda en est.texto.
   // Si el profesor ya cambió de pestaña, una respuesta tardía de la red NO debe pintar encima.
   function pintar() {
     if (!raiz || !raiz.isConnected) return;
+    // Se conserva el foco y el cursor del campo que se está escribiendo (el repintado recrea los elementos).
+    var foco = document.activeElement && document.activeElement.id && raiz.contains(document.activeElement) ? document.activeElement : null;
+    var focoId = foco ? foco.id : null, sel = null;
+    try { if (foco && foco.selectionStart != null) sel = [foco.selectionStart, foco.selectionEnd]; } catch (e) { sel = null; }
     raiz.textContent = '';
-    raiz.appendChild(vistaSesion());
+    var sinSesion = !haySesion();
+    if (sinSesion || !listoSupabase()) raiz.appendChild(vistaSesion());
     if (est.ocupado && est.ocupado !== 'Analizando...') raiz.appendChild(h('p', { 'class': 'helptext', text: est.ocupado }));
-    if (est.msg) raiz.appendChild(h('p', { style: 'color:var(--presente);font-weight:600', text: est.msg }));
-    if (est.err) raiz.appendChild(h('p', { style: 'color:var(--falta);white-space:pre-wrap', text: est.err }));
-    if (!haySesion()) return;
-    if (navigator.onLine === false) raiz.appendChild(h('p', { 'class': 'helptext', text: 'Sin conexión: puedes pegar y analizar el script; subirlo requiere internet.' }));
-    var tabs = h('div', { 'class': 'row', style: 'margin:10px 0' });
-    [['subir', 'Subir examen'], ['admin', 'Administrar']].forEach(function (t) {
-      tabs.appendChild(boton(t[1], est.sub === t[0] ? '' : 'secondary', function () { est.sub = t[0]; pintar(); }));
-    });
-    raiz.appendChild(tabs);
-    if (est.sub === 'admin') { raiz.appendChild(vistaAdministrar()); return; }
-    raiz.appendChild(vistaMateria());
-    raiz.appendChild(vistaScript());
-    if (est.preview) { raiz.appendChild(vistaPrevia()); raiz.appendChild(vistaSubida()); }
+    if (est.msg) raiz.appendChild(h('p', { 'class': 'exa-aviso', text: '✓ ' + est.msg }));
+    if (est.err) raiz.appendChild(h('p', { 'class': 'exa-aviso error', style: 'white-space:pre-wrap', text: est.err }));
+    if (!sinSesion) {
+      if (navigator.onLine === false) raiz.appendChild(h('p', { 'class': 'helptext', text: 'Sin conexión: puedes pegar y analizar el script; subirlo o editar requiere internet.' }));
+      var tabs = h('div', { 'class': 'exa-tabs', role: 'tablist' });
+      [['admin', 'Mis exámenes'], ['subir', 'Subir examen']].forEach(function (t) {
+        var b = h('button', { type: 'button', role: 'tab', 'class': 'exa-tab' + (est.sub === t[0] ? ' on' : ''), 'aria-selected': est.sub === t[0] ? 'true' : 'false', text: t[1] });
+        b.addEventListener('click', function () { est.sub = t[0]; est.preg = null; try { localStorage.setItem('fsExamenesSub', t[0]); } catch (e) {} pintar(); });
+        tabs.appendChild(b);
+      });
+      raiz.appendChild(tabs);
+      if (est.sub === 'admin') raiz.appendChild(est.preg ? vistaPreguntas() : vistaAdministrar());
+      else {
+        raiz.appendChild(vistaMateria());
+        raiz.appendChild(vistaScript());
+        if (est.preview) { raiz.appendChild(vistaPrevia()); raiz.appendChild(vistaSubida()); }
+      }
+    }
+    if (focoId) {
+      var nuevo = document.getElementById(focoId);
+      if (nuevo) { nuevo.focus(); try { if (sel && nuevo.setSelectionRange) nuevo.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
+    }
   }
 
   // Lo llama app.js (render) cada vez que se muestra la pestaña.
