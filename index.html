@@ -10,7 +10,9 @@
 <script>
   // Marca la app como "corriendo dentro de Electron" para que styles.css
   // pueda ajustar el encabezado (zona arrastrable, botones de la ventana, etc.)
-  if (navigator.userAgent.includes("Electron")) {
+  // El user agent NO sirve para esto: electron-main.cjs lo cambia por uno de Chrome puro para que funcione
+  // el acceso con Google, así que se pregunta por el puente que instala preload.cjs.
+  if (window.fullstatusEscritorio === true || navigator.userAgent.includes("Electron")) {
     document.documentElement.classList.add("is-electron");
   }
 </script>
@@ -27,6 +29,10 @@
         <span>FullStatus</span>
       </h1>
       <div class="subtitle">Organiza tus grupos y registra la asistencia</div>
+    </div>
+    <div class="ventana-acomodo" id="ventanaAcomodo" hidden>
+      <button type="button" class="vent-btn" data-acomodo="izquierda" title="Media pantalla izquierda (Win + ←)" aria-label="Media pantalla izquierda">◧</button>
+      <button type="button" class="vent-btn" data-acomodo="derecha" title="Media pantalla derecha (Win + →)" aria-label="Media pantalla derecha">◨</button>
     </div>
     <div class="conn" aria-live="polite">
       <span class="dot" id="connIndicator"></span>

@@ -142,6 +142,14 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-06 21:55 (México) — La ventana ya se puede mover, y botones de media pantalla
+
+- **Falla de fondo:** la ventana **no se podía arrastrar en absoluto**. `index.html` activaba la clase `is-electron` preguntando si el user agent decía «Electron», pero `electron-main.cjs` lo cambia por uno de Chrome puro para que funcione el acceso con Google. Sin esa clase, el encabezado no llevaba `-webkit-app-region:drag` (y tampoco su altura compacta ni el espacio para los botones de la ventana).
+- **Corrección:** `preload.cjs` expone `window.fullstatusEscritorio` y `index.html` se guía por eso, no por el user agent.
+- **Media pantalla:** dos botones nuevos en el encabezado (◧ ◨) acomodan la ventana en la mitad izquierda o derecha del monitor donde esté, respetando la barra de tareas; doble clic en el encabezado maximiza y restaura (`fullstatus:ventana` en `electron-main.cjs`). Arrastrar a la orilla no abre la vista de pantalla dividida de Windows: con una barra de título propia el arrastre lo hace Chromium y el sistema no reconoce el gesto. `Win + ←` y `Win + →` siguen funcionando.
+- **`minWidth` baja de 900 a 700 px** para que la mitad de pantalla quepa en un portátil de 1366 px de ancho.
+- **Probado** con Electron de verdad (pantalla virtual 1920×1080): clase aplicada, encabezado arrastrable, y clic en los botones deja la ventana en 0,0 960×1080 y 960,0 960×1080. Maximizar y el doble clic no se pudieron comprobar aquí porque el entorno de prueba no tiene gestor de ventanas (`maximize()` nativo tampoco hace nada ahí).
+
 ### 2026-12-06 18:10 (México) — Versiones de examen: una sola versión por alumno
 
 - **Pedido:** cuando una unidad tiene 2 o más versiones (A, B, C…), cada alumno se asigna a una sola; ve y presenta solo esa, y esa es la calificación que se captura en la tabla y en la app del alumno. Además, en FullStatus Student la «Versión B» aparecía como una materia nueva.

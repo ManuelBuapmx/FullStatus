@@ -76,9 +76,20 @@ html.is-electron header.top{
   padding-bottom:14px;
 }
 html.is-electron header.top .brand-lockup,
+html.is-electron header.top .ventana-acomodo,
 html.is-electron header.top .conn{
   -webkit-app-region:no-drag;
 }
+/* Botones de media pantalla: solo en la app de escritorio (ver electron-main.cjs). */
+.ventana-acomodo{display:none;gap:4px;align-items:center;}
+html.is-electron .ventana-acomodo{display:flex;}
+.vent-btn{
+  border:1px solid rgba(255,255,255,.28);background:transparent;color:#e2e8f0;
+  width:30px;height:30px;line-height:1;border-radius:6px;cursor:pointer;
+  font-size:15px;display:grid;place-items:center;padding:0;
+}
+.vent-btn:hover{background:rgba(255,255,255,.14);color:#fff;}
+.vent-btn:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
 .conn.offline .dot{background:var(--falta);}
 .conn.pendiente .dot{background:var(--retardo);}
 .conn.sincronizando .dot{background:var(--justificada);animation:parpadeo 1s ease-in-out infinite;}

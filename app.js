@@ -131,6 +131,26 @@
     });
   }
 
+  // Acomodar la ventana (solo en la app de escritorio): botones de media pantalla y doble clic en el
+  // encabezado para maximizar/restaurar. La barra de título es del propio programa, y Windows no reconoce
+  // el arrastre a la orilla, así que estos controles hacen lo mismo de forma directa.
+  (function acomodoVentana(){
+    var api = window.fullstatusVentana;
+    if(!api || !api.acomodar) return;
+    var caja = document.getElementById("ventanaAcomodo");
+    if(caja){
+      caja.hidden = false;
+      caja.addEventListener("click", function(ev){
+        var b = ev.target.closest("[data-acomodo]");
+        if(b) api.acomodar(b.getAttribute("data-acomodo"));
+      });
+    }
+    var enc = document.querySelector("header.top");
+    if(enc) enc.addEventListener("dblclick", function(ev){
+      if(!ev.target.closest("button, a, input, select")) api.acomodar("maximizar");
+    });
+  })();
+
   var escuelas = cargarEscuelas();
   var escuelaActual = null;
   try{

@@ -21,3 +21,12 @@ contextBridge.exposeInMainWorld("fullstatusActualizar", {
   recargar: () => ipcRenderer.invoke("fullstatus:recargar"),
   reiniciar: () => ipcRenderer.invoke("fullstatus:reiniciar")
 });
+
+// Señal de que corremos dentro de la app de escritorio. NO se puede usar el user agent: electron-main.cjs
+// lo cambia por uno de Chrome puro para que funcione el acceso con Google, y entonces no dice "Electron".
+contextBridge.exposeInMainWorld("fullstatusEscritorio", true);
+
+// Acomodar la ventana: media pantalla izquierda/derecha y maximizar (la barra de título es propia del programa).
+contextBridge.exposeInMainWorld("fullstatusVentana", {
+  acomodar: (accion) => ipcRenderer.invoke("fullstatus:ventana", accion)
+});

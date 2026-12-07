@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu, ipcMain, dialog, safeStorage } = require("electron");
+const { app, BrowserWindow, shell, Menu, ipcMain, dialog, safeStorage, screen } = require("electron");
 const http = require("http");
 const { execFile } = require("child_process");
 const fs = require("fs");
@@ -150,6 +150,29 @@ ipcMain.handle("fullstatus:reiniciar", (event) => {
 
 // Genera un PDF a partir del HTML que arma la interfaz (pestaña Calificaciones):
 // lo carga en una ventana oculta sin JavaScript, lo imprime a PDF y pide dónde guardarlo.
+// Acomodar la ventana en media pantalla (6/dic/2026). La barra de título es la del propio programa
+// (titleBarStyle "hidden"), y al arrastrarla Windows no reconoce el gesto de pegar a la orilla: el arrastre
+// lo hace Chromium, no el sistema, así que no aparece la vista de pantalla dividida. Estos botones hacen lo
+// mismo de forma directa, y el doble clic en el encabezado maximiza y restaura.
+ipcMain.handle("fullstatus:ventana", (event, accion) => {
+  const v = BrowserWindow.fromWebContents(event.sender);
+  if (!v) return false;
+  if (accion === "maximizar") {
+    if (v.isMaximized()) v.unmaximize(); else v.maximize();
+    return true;
+  }
+  if (accion !== "izquierda" && accion !== "derecha") return false;
+  const area = screen.getDisplayMatching(v.getBounds()).workArea;   // sin la barra de tareas
+  const ancho = Math.round(area.width / 2);
+  if (v.isMaximized()) v.unmaximize();
+  // Si el ancho mínimo de la ventana no cabe en la mitad (pantallas chicas), Electron lo ajusta solo.
+  v.setBounds({
+    x: accion === "izquierda" ? area.x : area.x + (area.width - ancho),
+    y: area.y, width: ancho, height: area.height
+  });
+  return true;
+});
+
 ipcMain.handle("fullstatus:generar-pdf", async (event, datos) => {
   const origen = event.senderFrame ? event.senderFrame.url : "";
   if (!origen.startsWith("http://localhost:" + PORT)) return { ok: false, error: "Origen no permitido." };
@@ -198,7 +221,7 @@ function createWindow() {
   const window = new BrowserWindow({
     width: 1200,
     height: 820,
-    minWidth: 900,
+    minWidth: 700,   // cabe en media pantalla de un portátil de 1366 px de ancho
     minHeight: 640,
     backgroundColor: "#0f172a",
     icon: path.join(__dirname, "FS.png"),
