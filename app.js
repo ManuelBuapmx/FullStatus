@@ -3010,9 +3010,15 @@
   //    para agregarlos después basta cambiar la condición «inf.rango !== 1» (el código ya sabe elegir el de mayor tipo).
   //  - Si hubiera varios del mismo tipo se usa el más reciente.
   //  - Nunca pisa lo que el profesor escribió a mano: solo llena celdas vacías o que ya eran automáticas.
-  function aplicarExamenesAuto(g, unidad){
+  // etapaId vacío = examen ORDINARIO (columna «Exámen»). Con etapaId ("remedial", "ext1"...) se rellena la lista de esa
+  // etapa con el examen en línea que le corresponde (6/dic/2026: antes solo se llenaba el ordinario y el remedial había
+  // que capturarlo a mano aunque el alumno lo hubiera contestado en la app).
+  function aplicarExamenesAuto(g, unidad, etapaId, permitidos){
     var res = {estado: examAuto.estado, rellenadas: 0, sinResultado: 0, manuales: 0, sinMateria: false, info: {}};
     if(examAuto.estado !== "ok") return res;
+    var iEt = etapaId ? ETAPAS_CALIF.findIndex(function(x){ return x.id === etapaId; }) : -1;
+    if(etapaId && iEt < 0) return res;
+    var rangoPedido = etapaId ? iEt + 2 : 1;
     var materiaBase = claveTexto(g.materia);
     if(!materiaBase){ res.sinMateria = true; return res; }
     var numU = numeroUnidadCalif(g, unidad);
@@ -3026,7 +3032,7 @@
       if(!nom || !(f.total > 0)) return;
       var inf = infoExamen(nom);
       if(inf.base !== materiaBase) return;
-      if(inf.rango !== 1) return;   // solo ordinario por ahora
+      if(inf.rango !== rangoPedido) return;
       var un = inf.unidad;
       if(un == null){
         var us = Object.keys(examAuto.unidadesMateria[f.materia_id] || {});
@@ -3104,6 +3110,7 @@
     });
 
     g.estudiantes.forEach(function(e){
+      if(permitidos && !permitidos[e.id]) return;
       var lista = porAlumno[e.id];
       if(!lista || !lista.length){ res.sinResultado++; return; }
       // Si el alumno tiene asignada una versión de este examen, solo cuenta el resultado de esa versión.
@@ -3120,6 +3127,27 @@
         if(!mejor || c.rango > mejor.rango || (c.rango === mejor.rango && (fc > fm || (fc === fm && String(c.f.creado_en) > String(mejor.f.creado_en))))) mejor = c;
       });
 
+      var frac0 = mejor.f.correctas / mejor.f.total;
+      if(etapaId){
+        // La etapa se captura siempre en 0-10 (el tope de 8 se aplica al publicar).
+        var txtEt = String(Math.round(frac0 * 10 * 100) / 100);
+        if(!datos.etapas) datos.etapas = {};
+        if(!datos.etapas[etapaId]) datos.etapas[etapaId] = {};
+        if(!datos.autoEtapa) datos.autoEtapa = {};
+        if(!datos.autoEtapa[etapaId]) datos.autoEtapa[etapaId] = {};
+        var actEt = datos.etapas[etapaId][e.id];
+        var vacioEt = actEt == null || String(actEt).trim() === "";
+        if(vacioEt || String(actEt) === datos.autoEtapa[etapaId][e.id]){
+          if(String(actEt) !== txtEt){ datos.etapas[etapaId][e.id] = txtEt; cambio = true; }
+          if(datos.autoEtapa[etapaId][e.id] !== txtEt){ datos.autoEtapa[etapaId][e.id] = txtEt; cambio = true; }
+          res.rellenadas++;
+          res.info[e.id] = {correctas: mejor.f.correctas, total: mejor.f.total, nombre: mejor.nombre, tipo: EXAM_TIPOS[mejor.rango] || ""};
+        } else {
+          res.manuales++;
+          if(numCalif(actEt) !== numCalif(txtEt)) res.manualesDif.push({nombre: e.nombre, actual: String(actEt), examen: txtEt});
+        }
+        return;
+      }
       var cfg = configColumna(datos, "examen");
       var frac = mejor.f.correctas / mejor.f.total, valor;
       if(cfg.modo === "porcentaje") valor = frac * 100;
@@ -3360,7 +3388,7 @@
     h += '</tbody></table></div><button class="btn secondary" id="btnExtActualizar" style="margin-top:8px;">Actualizar</button></div>';
     return h;
   }
-  function renderEtapaCalif(g, unidad, r, et, etapaId){
+  function renderEtapaCalif(g, unidad, r, et, etapaId, auto){
     var min = CALIF_MINIMA[r.modeloId];
     var idx = ETAPAS_CALIF.findIndex(function(x){ return x.id === etapaId; });
     var etapa = ETAPAS_CALIF[idx];
@@ -3381,6 +3409,11 @@
         + '<td>'+res+'</td></tr>';
     });
     h += '</tbody></table></div>';
+    if(auto && auto.estado === "ok" && (auto.rellenadas || auto.manuales)){
+      h += '<p class="helptext" style="margin-top:6px;">'+auto.rellenadas+' calificación(es) traída(s) del examen en línea de '+esc(etapa.nombre)+(auto.manuales ? ' · '+auto.manuales+' capturada(s) a mano se respetan' : '')+'. Si escribes encima, tu valor manda.</p>';
+    } else if(auto && auto.estado === "sinSesion"){
+      h += '<p class="helptext" style="margin-top:6px;">Inicia sesión en ☁ Alumnos (administrador) para traer las calificaciones del examen de '+esc(etapa.nombre)+'.</p>';
+    }
     h += '<div class="row" style="margin-top:10px;"><button class="btn" id="btnPublicarEtapa"'+(etapaPublicando ? ' disabled' : '')+'>'+(etapaPublicando ? 'Publicando…' : 'Publicar '+esc(etapa.nombre)+' a los alumnos')+'</button></div>';
     h += '<p class="helptext" style="margin-top:6px;"><b>Máximo '+TOPE_REGULARIZACION+':</b> el remedial y los extraordinarios se publican con una calificación máxima de '+TOPE_REGULARIZACION+' y <b>no sustituyen</b> la calificación de la unidad; el alumno ve que aprobó en esta etapa y su historial de reprobaciones.</p>';
     h += '<p class="helptext" style="margin-top:6px;">Los alumnos que aprobaron ven su calificación de '+esc(etapa.nombre)+' en FullStatus Student; a los que no, se les muestra el siguiente examen con el botón inactivo hasta que lo abras.</p>';
@@ -3410,6 +3443,15 @@
     var r = calcularCalificaciones(g, unidad);
     var et = listasEtapasCalif(r);
     if(calEtapa !== "ordinario" && et.disponibles.indexOf(calEtapa) < 0) calEtapa = "ordinario";
+    // La lista de la etapa visible se rellena sola con el examen en línea de esa misma etapa (remedial, extraordinarios).
+    var autoEtapaRes = null;
+    if(calEtapa !== "ordinario"){
+      var permitidos = {};
+      (et.listas[calEtapa] || []).forEach(function(x){ permitidos[x.est.id] = true; });
+      autoEtapaRes = aplicarExamenesAuto(g, unidad, calEtapa, permitidos);
+      r = calcularCalificaciones(g, unidad);
+      et = listasEtapasCalif(r);
+    }
     html += '<div class="hist-toolbar">';
     html += '<div class="field" style="margin-bottom:0;"><label for="selUnidadCalif">Unidad</label><select id="selUnidadCalif">';
     unidades.forEach(function(u){
@@ -3453,7 +3495,7 @@
     html += '<p class="helptext" style="margin-top:4px;">'+esc(textoExamenesAuto(autoRes, r.puntos.examen))+' <button class="link-sutil" id="btnActualizarExamenes">Actualizar exámenes</button></p>';
     }
     html += '</div>';
-    if(calEtapa !== "ordinario") return html + renderEtapaCalif(g, unidad, r, et, calEtapa);
+    if(calEtapa !== "ordinario") return html + renderEtapaCalif(g, unidad, r, et, calEtapa, autoEtapaRes);
 
     // Cuadro aparte: cuántas asistencias, participaciones y trabajos hubo en el periodo.
     html += '<div class="card compacta"><h2>Resumen del periodo</h2><div class="hist-summary">';

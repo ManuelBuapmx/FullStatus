@@ -142,6 +142,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-07 12:35 (México) — La lista de Remedial se llena sola con el examen en línea
+
+- **Falla:** los alumnos contestaron el remedial en la app, pero la lista de «Remedial» en Calificaciones seguía vacía. `aplicarExamenesAuto` tenía un filtro `if(inf.rango !== 1) return;` («solo ordinario por ahora»): únicamente rellenaba la columna Exámen del ordinario.
+- **Corrección (`app.js`):** `aplicarExamenesAuto(g, unidad, etapaId, permitidos)` acepta la etapa. Al abrir Remedial, Extraordinario 1, 2 o 3, la lista se rellena con el examen en línea de esa misma etapa, en escala 0-10 (el tope de 8 se sigue aplicando al publicar). Respeta la versión asignada a cada alumno y solo toca a los alumnos de esa lista.
+- **Lo capturado a mano manda:** se guarda aparte en `datos.autoEtapa` lo que puso la app, así que si escribes encima, tu valor no se pisa. Un aviso dice cuántas se trajeron y cuántas se respetaron.
+- **Probado** con jsdom y los datos reales del remedial de 7A: 39/40 → 9.75 (Aprobado), 12/40 → 3 (Reprobado), quien no presentó queda vacío; con un 7.5 escrito a mano, ese valor se conserva y el aviso lo reporta.
+
 ### 2026-12-06 21:55 (México) — La ventana ya se puede mover, y botones de media pantalla
 
 - **Falla de fondo:** la ventana **no se podía arrastrar en absoluto**. `index.html` activaba la clase `is-electron` preguntando si el user agent decía «Electron», pero `electron-main.cjs` lo cambia por uno de Chrome puro para que funcione el acceso con Google. Sin esa clase, el encabezado no llevaba `-webkit-app-region:drag` (y tampoco su altura compacta ni el espacio para los botones de la ventana).
