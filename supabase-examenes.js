@@ -1086,10 +1086,12 @@
     selG.addEventListener('change', function () { a.grupo = selG.value; pintar(); });
     var buscar = h('input', { type: 'text', id: 'asigBuscar' + m.id, placeholder: 'Buscar por nombre o matrícula', value: a.buscar });
     buscar.addEventListener('change', function () { a.buscar = buscar.value; pintar(); });
-    var q = sinAcentos(a.buscar).trim();
+    // Búsqueda por palabras en cualquier orden: «brandon bravo» encuentra a «PEREZ BRAVO BRANDON URIEL».
+    var palabras = sinAcentos(a.buscar).split(/\s+/).filter(Boolean);
     var visibles = a.alumnos.filter(function (x) {
       if (a.grupo && (x.grupo || '(sin grupo)') !== a.grupo) return false;
-      return !q || sinAcentos(x.nombre + ' ' + x.matricula).indexOf(q) >= 0;
+      var txt = sinAcentos(x.nombre + ' ' + x.matricula);
+      return palabras.every(function (w) { return txt.indexOf(w) >= 0; });
     });
     var contador = h('span', { 'class': 'helptext', style: 'margin:0' });
     function actualizaContador() { contador.textContent = 'Asignados: ' + Object.keys(a.elegidos).length + ' · Mostrando ' + visibles.length + ' de ' + a.alumnos.length; }

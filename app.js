@@ -2494,12 +2494,17 @@
     return !!nombre && state.grupos.some(function(g){ return normalizaGrupoRes(g.nombre) === nombre; });
   }
   function resultadosFiltrados(){
-    var q = resBusqueda.trim().toLowerCase();
+    // Por palabras en cualquier orden («eduardo rojas» encuentra a «ROJAS DURAN EDUARDO»), sin acentos.
+    function plano(t){ return String(t == null ? "" : t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+    var palabras = plano(resBusqueda).split(/\s+/).filter(Boolean);
     return resDatos.filas.filter(function(f){
       if(!resEsDeEscuela(f)) return false;
       if(resMateria && String(f.materia_id) !== resMateria) return false;
       if(resGrupo && f.grupo !== resGrupo) return false;
-      if(q && (String(f.nombre||"") + " " + String(f.matricula||"")).toLowerCase().indexOf(q) === -1) return false;
+      if(palabras.length){
+        var txt = plano(String(f.nombre||"") + " " + String(f.matricula||""));
+        if(!palabras.every(function(w){ return txt.indexOf(w) >= 0; })) return false;
+      }
       return true;
     });
   }
