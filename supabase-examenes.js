@@ -544,7 +544,9 @@
     adminAbierto: false, eliminando: null,    // sección «Administrar exámenes»: ¿desplegada? y id de la materia por eliminar
     admAviso: null,                           // mensaje junto a los botones de un examen de «Administrar exámenes»: { id, texto, error }
     admBorrador: {},                          // cambios SIN guardar de «Administrar exámenes» por id de materia: { abre, cierra, solo } (sobreviven a repintar la pestaña)
-    asig: null                                // panel «Alumnos asignados» abierto: { materiaId, cargando, alumnos, elegidos, originales, grupo, buscar, guardando }
+    asig: null,                               // panel «Alumnos asignados» abierto: { materiaId, cargando, alumnos, elegidos, originales, grupo, buscar, guardando }
+    vivo: null,                               // vista «En vivo» abierta: { materia, datos, cargando, error, filtro, nodo }
+    altaRoster: null                          // aviso tras asignar: alumnos que no están en la lista local del grupo { materia, alumnos: [{ nombre, grupoId, grupo }] }
   };
   var raiz = null; // contenedor de esta pestaña; si ya no está en pantalla (cambió de pestaña) no se dibuja nada
   function guardarBorrador() {
@@ -1021,12 +1023,12 @@
     return est.materias.filter(function (x) { return String(x.id) !== String(m.id) && claveGrupoExamen(x) === k; });
   }
   function abrirAsignacion(m) {
-    est.asig = { materiaId: m.id, cargando: true, alumnos: [], elegidos: {}, originales: {}, otra: {}, hermanas: [], grupo: '', buscar: '', guardando: false };
+    est.asig = { materiaId: m.id, cargando: true, alumnos: [], elegidos: {}, originales: {}, otra: {}, resOtra: {}, hermanas: [], grupo: '', buscar: '', guardando: false, confirmarBorrado: null, borradoConfirmado: false };
     est.err = ''; est.msg = ''; pintar();
     var hermanas = otrasVersiones(m), ids = hermanas.map(function (x) { return Number(x.id); });
     var pedirOtras = ids.length
       ? Promise.all([rest('asignaciones?select=matricula,materia_id&materia_id=in.(' + ids.join(',') + ')&limit=5000'),
-                     rest('resultados?select=matricula,materia_id&materia_id=in.(' + ids.join(',') + ')&limit=5000')])
+                     rest('resultados?select=matricula,materia_id,correctas,total&materia_id=in.(' + ids.join(',') + ')&limit=5000')])
       : Promise.resolve([[], []]);
     Promise.all([cargarAlumnos(), rest('asignaciones?select=matricula&materia_id=eq.' + Number(m.id) + '&limit=5000'), pedirOtras]).then(function (r) {
       var a = est.asig; if (!a || String(a.materiaId) !== String(m.id)) return;
@@ -1035,7 +1037,11 @@
       (r[1] || []).forEach(function (x) { a.elegidos[x.matricula] = true; a.originales[x.matricula] = true; });
       var verDe = {}; hermanas.forEach(function (x) { verDe[x.id] = versionDe(x); });
       (r[2][0] || []).forEach(function (x) { a.otra[x.matricula] = { version: verDe[x.materia_id] || '?', presento: false }; });
-      (r[2][1] || []).forEach(function (x) { if (a.otra[x.matricula] && verDe[x.materia_id] === a.otra[x.matricula].version) a.otra[x.matricula].presento = true; });
+      (r[2][1] || []).forEach(function (x) {
+        if (a.otra[x.matricula] && verDe[x.materia_id] === a.otra[x.matricula].version) a.otra[x.matricula].presento = true;
+        // Resultado en OTRA versión (tenga o no asignación ahí): al asignarlo a esta se borra y solo cuenta el último.
+        a.resOtra[x.matricula] = { version: verDe[x.materia_id] || '?', correctas: x.correctas, total: x.total };
+      });
       a.cargando = false; pintar();
     }).catch(function (e) { est.asig = null; fallo(e, 'No se pudieron cargar los alumnos: '); });
   }
@@ -1047,8 +1053,14 @@
     var agregar = Object.keys(a.elegidos).filter(function (x) { return !a.originales[x]; });
     var quitar = Object.keys(a.originales).filter(function (x) { return !a.elegidos[x]; });
     if (!agregar.length && !quitar.length) { est.msg = 'No hay cambios en las asignaciones de «' + m.nombre + '».'; est.err = ''; est.asig = null; avisoFila(m, est.msg, false); pintar(); return; }
+    // Regla (9/dic/2026): si un alumno ya presentó OTRA versión, el válido es el último resultado; el anterior se borra.
+    // Antes de guardar se pide confirmación una vez.
+    var conResultado = agregar.filter(function (x) { return a.resOtra[x]; });
+    if (conResultado.length && !a.borradoConfirmado) { a.confirmarBorrado = conResultado; pintar(); return; }
+    a.confirmarBorrado = null;
     a.guardando = true; est.ocupado = 'Guardando asignaciones...'; est.err = ''; est.msg = ''; pintar();
-    var id = Number(m.id), nombre = m.nombre;
+    var id = Number(m.id), nombre = m.nombre, borrados = 0;
+    var fueraDeLista = alumnosFueraDeLista(m, agregar.map(function (x) { return a.alumnos.find(function (y) { return y.matricula === x; }); }).filter(Boolean));
     var paso1 = quitar.length
       ? escribirConfirmado(rest, 'asignaciones?select=matricula&materia_id=eq.' + id + '&matricula=in.' + listaIn(quitar), 'DELETE', undefined, quitar.length)
       : Promise.resolve();
@@ -1064,8 +1076,19 @@
         ? escribirConfirmado(rest, 'asignaciones?select=matricula', 'POST', agregar.map(function (x) { return { matricula: x, materia_id: id }; }), agregar.length)
         : null;
     }).then(function () {
+      // Borra los resultados de las otras versiones de quienes ya las habían presentado (uno por uno, en orden).
+      return conResultado.reduce(function (p, mat) {
+        return p.then(function () {
+          return sesionApi().rpc('borrar_resultados_otras_versiones', { p_matricula: mat, p_materia_id: id }).then(function (r) {
+            if (r && r.sinSesion) throw new Error('Inicia sesión en «☁ Alumnos» para borrar resultados.');
+            borrados += (r && Array.isArray(r.borrados)) ? r.borrados.length : 0;
+          });
+        });
+      }, Promise.resolve());
+    }).then(function () {
       est.ocupado = ''; est.asig = null;
-      est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s)' + (mover.length ? ', ' + mover.length + ' movida(s) desde otra versión' : '') + '.';
+      est.msg = 'Asignaciones de «' + nombre + '» guardadas: ' + agregar.length + ' agregada(s), ' + quitar.length + ' quitada(s)' + (mover.length ? ', ' + mover.length + ' movida(s) desde otra versión' : '') + (borrados ? '; se borró ' + borrados + ' resultado(s) de la versión anterior (solo cuenta el último)' : '') + '.';
+      if (fueraDeLista.length) est.altaRoster = { materia: m, alumnos: fueraDeLista };
       avisoFila(m, est.msg, false);
       pintar();
     }).catch(function (e) { a.guardando = false; avisoFila(m, 'No se pudieron guardar las asignaciones: ' + ((e && e.message) || e), true); fallo(e, 'No se pudieron guardar las asignaciones: '); });
@@ -1106,15 +1129,33 @@
     visibles.forEach(function (x) {
       var otra = a.otra[x.matricula];
       var cb = h('input', { type: 'checkbox' }); cb.checked = !!a.elegidos[x.matricula];
-      var nota = otra ? h('span', { 'class': 'exa-badge', text: 'Tiene Versión ' + otra.version + (otra.presento ? ' · ya la presentó' : '') }) : null;
+      var res = a.resOtra[x.matricula];
+      var nota = otra ? h('span', { 'class': 'exa-badge', text: 'Tiene Versión ' + otra.version + (otra.presento ? ' · ya la presentó' : '') })
+        : (res ? h('span', { 'class': 'exa-badge', text: 'Presentó Versión ' + res.version + ' (' + res.correctas + '/' + res.total + ')' }) : null);
+      var fuera = fueraDeListaUno(m, x);
+      var notaLista = fuera ? h('span', { 'class': 'exa-badge aviso', title: 'Al guardar te ofrezco agregarlo a la lista de FullStatus', text: 'No está en tu lista de ' + fuera.grupo }) : null;
       cb.addEventListener('change', function () { if (cb.checked) a.elegidos[x.matricula] = true; else delete a.elegidos[x.matricula]; actualizaContador(); pintar(); });
       lista.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--line, #e2e8f0);cursor:pointer' }, [
-        cb, h('span', { text: x.nombre + ' · ' + x.matricula + (x.grupo ? ' · ' + x.grupo : '') }), nota,
-        otra && a.elegidos[x.matricula] && !a.originales[x.matricula] ? h('span', { 'class': 'helptext', style: 'margin:0', text: '→ se moverá a esta versión al guardar' }) : null
+        cb, h('span', { text: x.nombre + ' · ' + x.matricula + (x.grupo ? ' · ' + x.grupo : '') }), nota, notaLista,
+        otra && a.elegidos[x.matricula] && !a.originales[x.matricula] ? h('span', { 'class': 'helptext', style: 'margin:0', text: '→ se moverá a esta versión al guardar' }) : null,
+        res && a.elegidos[x.matricula] && !a.originales[x.matricula] ? h('span', { 'class': 'helptext', style: 'margin:0;color:var(--falta)', text: '→ al guardar se borra su resultado de la Versión ' + res.version + '; solo contará el de esta' }) : null
       ]));
     });
     if (!visibles.length) lista.appendChild(h('p', { 'class': 'empty', text: 'Ningún alumno coincide con el filtro.' }));
     caja.appendChild(lista);
+    if (a.confirmarBorrado && a.confirmarBorrado.length) {
+      var nombresConf = a.confirmarBorrado.map(function (mat) {
+        var al = a.alumnos.find(function (y) { return y.matricula === mat; }), r0 = a.resOtra[mat] || {};
+        return (al ? al.nombre : mat) + ' (Versión ' + r0.version + ': ' + r0.correctas + '/' + r0.total + ')';
+      });
+      caja.appendChild(h('div', { 'class': 'exa-aviso error', style: 'white-space:pre-wrap' }, [
+        h('div', { text: 'Estos alumnos ya presentaron otra versión. Al guardar se BORRA ese resultado y solo contará el de «' + m.nombre + '»:\n• ' + nombresConf.join('\n• ') }),
+        h('div', { 'class': 'row', style: 'margin-top:8px' }, [
+          boton('Sí, guardar y borrar sus resultados anteriores', 'danger', function () { a.borradoConfirmado = true; guardarAsignacion(m); }),
+          boton('Cancelar', 'secondary', function () { a.confirmarBorrado = null; pintar(); })
+        ])
+      ]));
+    }
     caja.appendChild(h('div', { 'class': 'row', style: 'align-items:center' }, [
       boton('Guardar asignaciones', '', function () { guardarAsignacion(m); }),
       boton('Cerrar sin guardar', 'secondary', function () { est.asig = null; pintar(); }),
@@ -1122,6 +1163,175 @@
     ]));
     return caja;
   }
+  // --- Alumno que no está en la lista local del grupo (9/dic/2026) -------------------------------
+  // FullStatus (app.js) expone window.FullStatusRoster con los grupos locales de una materia. Si al asignar un examen
+  // el alumno es de un grupo que el profesor tiene en FullStatus (mismo grupo y materia) pero no está en esa lista,
+  // se marca y, al guardar, se ofrece agregarlo para que tenga la materia y sus calificaciones como los demás.
+  function normGrupo(t) { return sinAcentos(t).replace(/\s+/g, '').toUpperCase(); }
+  function normNombre(t) { return sinAcentos(t).replace(/\s+/g, ' ').trim(); }
+  function gruposLocales(m) {
+    try {
+      if (!window.FullStatusRoster || typeof window.FullStatusRoster.gruposDeMateria !== 'function') return [];
+      return window.FullStatusRoster.gruposDeMateria(baseDeExamen(m.nombre) || m.nombre) || [];
+    } catch (e) { return []; }
+  }
+  function fueraDeListaUno(m, alumno, grupos) {
+    if (!alumno || !alumno.grupo) return null;
+    grupos = grupos || gruposLocales(m);
+    var g = grupos.find(function (x) { return normGrupo(x.grupo) === normGrupo(alumno.grupo); });
+    if (!g) return null;   // el profesor no tiene ese grupo en FullStatus: no hay lista que completar
+    var n = normNombre(alumno.nombre);
+    if ((g.nombres || []).some(function (y) { return normNombre(y) === n; })) return null;
+    return { nombre: alumno.nombre, grupoId: g.id, grupo: g.grupo + (g.materia ? ' · ' + g.materia : '') };
+  }
+  function alumnosFueraDeLista(m, alumnos) {
+    var grupos = gruposLocales(m);
+    return alumnos.map(function (x) { return fueraDeListaUno(m, x, grupos); }).filter(Boolean);
+  }
+  function vistaAltaRoster() {
+    var ar = est.altaRoster;
+    var caja = h('div', { 'class': 'exa-aviso', style: 'background:#fffbeb;color:#92400e' });
+    caja.appendChild(h('div', { text: 'Asignaste «' + ar.materia.nombre + '» a alumnos que no están en tu lista de FullStatus:' }));
+    caja.appendChild(h('ul', { style: 'margin:6px 0 6px 18px' }, ar.alumnos.map(function (x) { return h('li', { text: x.nombre + ' → ' + x.grupo }); })));
+    caja.appendChild(h('div', { text: 'Si los agregas, aparecen en Pasar lista, Calificaciones y Excel, y sus resultados se capturan solos.' , style: 'font-weight:500' }));
+    caja.appendChild(h('div', { 'class': 'row', style: 'margin-top:8px' }, [
+      boton('Agregar a la lista de FullStatus', '', function () {
+        var ok = 0;
+        ar.alumnos.forEach(function (x) { try { if (window.FullStatusRoster.agregar(x.grupoId, x.nombre)) ok++; } catch (e) {} });
+        est.altaRoster = null;
+        est.msg = ok ? ok + ' alumno(s) agregado(s) a tu lista de FullStatus.' : 'Ya estaban en la lista.';
+        pintar();
+      }),
+      boton('Ahora no', 'secondary', function () { est.altaRoster = null; pintar(); })
+    ]));
+    return caja;
+  }
+
+  // --- Vista «En vivo» de un examen (9/dic/2026) ---------------------------------------------------
+  // Quién tiene acceso y en qué va cada alumno (RPC examen_en_vivo, solo administradores). Se actualiza sola cada
+  // 10 segundos mientras está abierta y la ventana está visible. «Salidas» = veces que el alumno salió de la app y
+  // volvió a entrar (a la tercera se anula el examen).
+  var VIVO_ORDEN = { contestando: 1, cerrando: 2, sin_entrar: 3, sin_asignar: 4, programado: 5, terminado: 6, expulsado: 7, anulado: 8, no_presento: 9, bloqueado: 10, otra_version: 11 };
+  var VIVO_TEXTO = { contestando: 'Contestando', cerrando: 'Cerrando', sin_entrar: 'Sin entrar', sin_asignar: 'Sin asignar', programado: 'Programado',
+    terminado: 'Terminado', expulsado: 'Expulsado', anulado: 'Anulado', no_presento: 'No presentó', bloqueado: 'Bloqueado', otra_version: 'Otra versión', desactivado: 'Desactivado' };
+  var VIVO_FILTROS = [['todos', 'Todos'], ['contestando', 'Contestando'], ['sin_entrar', 'Sin entrar'], ['sin_asignar', 'Sin asignar'], ['terminado', 'Terminados'], ['otros', 'Otros']];
+  var vivoTimer = null;
+  function pararVivo() { if (vivoTimer) { clearInterval(vivoTimer); vivoTimer = null; } }
+  function abrirEnVivo(m) {
+    pararVivo();
+    est.vivo = { materia: m, datos: null, cargando: true, error: '', filtro: 'todos', nodo: null };
+    est.preg = null; est.err = ''; est.msg = '';
+    pintar();
+    cargarEnVivo();
+    vivoTimer = setInterval(function () {
+      if (!est.vivo || !raiz || !raiz.isConnected) { pararVivo(); return; }
+      if (document.hidden || navigator.onLine === false) return;
+      cargarEnVivo();
+    }, 10000);
+  }
+  function cerrarEnVivo() { pararVivo(); est.vivo = null; pintar(); }
+  function cargarEnVivo() {
+    var v = est.vivo; if (!v || v.pidiendo) return;
+    v.pidiendo = true;
+    sesionApi().rpc('examen_en_vivo', { p_materia_id: Number(v.materia.id) }).then(function (d) {
+      if (est.vivo !== v) return;
+      if (d && d.sinSesion) { v.error = 'Inicia sesión en «☁ Alumnos» para ver el examen en vivo.'; }
+      else { v.datos = d; v.error = ''; v.recibido = Date.now(); }
+    }).catch(function (e) {
+      if (est.vivo === v) v.error = 'No se pudo consultar: ' + ((e && e.message) || e);
+    }).then(function () {
+      v.pidiendo = false; v.cargando = false;
+      if (est.vivo !== v) return;
+      if (v.nodo && v.nodo.isConnected) pintarContenidoVivo(v.nodo); else pintar();
+    });
+  }
+  function grupoVivo(estado) {
+    if (estado === 'contestando' || estado === 'cerrando') return 'contestando';
+    if (estado === 'sin_entrar' || estado === 'sin_asignar' || estado === 'terminado') return estado;
+    return 'otros';
+  }
+  function minutosRestantes(fila, d, recibido) {
+    if (!fila.limite) return null;
+    var ahoraServidor = new Date(d.ahora).getTime() + (Date.now() - recibido);
+    return Math.max(0, Math.ceil((new Date(fila.limite).getTime() - ahoraServidor) / 60000));
+  }
+  function detalleVivo(f, d, recibido) {
+    var tp = d.total_preguntas || f.total || 0;
+    switch (f.estado) {
+      case 'contestando':
+        var min = minutosRestantes(f, d, recibido);
+        return 'Desde ' + horaCorta(f.inicio) + ' · ' + f.contestadas + '/' + tp + ' contestadas' + (min != null ? ' · quedan ' + min + ' min' : '');
+      case 'cerrando': return 'Se le acabó el tiempo; se califica en menos de un minuto con lo que contestó (' + f.contestadas + '/' + tp + ').';
+      case 'terminado':
+        var cal = f.total ? Math.round(f.correctas / f.total * 1000) / 100 : 0;
+        return f.correctas + '/' + f.total + ' (' + cal + ')' + (f.motivo_resultado === 'agotado' ? ' · se cerró por tiempo' : '') + ' · entregó ' + horaCorta(f.entregado);
+      case 'expulsado': return 'Expulsado del examen (0)';
+      case 'anulado': return 'Anulado: salió de la app más veces de las permitidas';
+      case 'sin_entrar': return 'Tiene acceso y todavía no entra';
+      case 'sin_asignar': return 'Lo necesita (reprobó la etapa anterior) pero no está asignado';
+      case 'programado': return 'Tiene acceso cuando abra el examen';
+      case 'no_presento': return 'El horario cerró y no lo presentó';
+      case 'bloqueado': return 'Sin acceso (se le quitó o se le cerró el intento)';
+      case 'otra_version': return 'Presenta ' + (/(versi[oó]n\s*[a-z])/i.exec(f.otra_version || '') || [, 'otra versión'])[1];
+      default: return '';
+    }
+  }
+  function pintarContenidoVivo(nodo) {
+    var v = est.vivo; nodo.textContent = '';
+    if (!v) return;
+    if (v.error) nodo.appendChild(h('p', { 'class': 'exa-aviso error', text: v.error }));
+    if (!v.datos) { if (v.cargando) nodo.appendChild(h('p', { 'class': 'helptext', text: 'Consultando…' })); return; }
+    var d = v.datos, filas = (d.alumnos || []).slice();
+    var cuenta = { todos: filas.length, contestando: 0, sin_entrar: 0, sin_asignar: 0, terminado: 0, otros: 0 };
+    filas.forEach(function (f) { cuenta[grupoVivo(f.estado)]++; });
+    var chips = h('div', { 'class': 'exa-chips', role: 'group', 'aria-label': 'Filtrar alumnos' });
+    VIVO_FILTROS.forEach(function (fx) {
+      if (fx[0] !== 'todos' && !cuenta[fx[0]]) return;
+      var b = h('button', { type: 'button', 'class': 'exa-chip' + (v.filtro === fx[0] ? ' on' : ''), 'aria-pressed': v.filtro === fx[0] ? 'true' : 'false', text: fx[1] + ' ' + cuenta[fx[0]] });
+      b.addEventListener('click', function () { v.filtro = fx[0]; pintarContenidoVivo(nodo); });
+      chips.appendChild(b);
+    });
+    nodo.appendChild(chips);
+    var hora = new Date(v.recibido || Date.now()).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    nodo.appendChild(h('p', { 'class': 'helptext', text: 'Actualizado a las ' + hora + ' · se actualiza solo cada 10 segundos · ' + d.total_preguntas + ' preguntas · máximo ' + d.max_salidas + ' salidas de la app (a la siguiente se anula)' }));
+    var vis = filas.filter(function (f) { return v.filtro === 'todos' || grupoVivo(f.estado) === v.filtro; });
+    vis.sort(function (x, y) {
+      return (VIVO_ORDEN[x.estado] || 99) - (VIVO_ORDEN[y.estado] || 99) || String(x.grupo).localeCompare(String(y.grupo)) || String(x.nombre).localeCompare(String(y.nombre), 'es');
+    });
+    if (!vis.length) { nodo.appendChild(h('p', { 'class': 'empty', text: filas.length ? 'Nadie en este filtro.' : 'Nadie tiene acceso a este examen todavía. Asigna alumnos en «Ajustes».' })); return; }
+    var tabla = h('table', { 'class': 'viv-tabla' });
+    tabla.appendChild(h('thead', {}, [h('tr', {}, [h('th', { text: 'Alumno' }), h('th', { text: 'Grupo' }), h('th', { text: 'Estado' }), h('th', { text: 'Avance / resultado' }), h('th', { text: 'Salidas' })])]));
+    var tb = h('tbody');
+    vis.forEach(function (f) {
+      var sal = Number(f.salidas || 0);
+      tb.appendChild(h('tr', {}, [
+        h('td', {}, [h('div', { text: f.nombre, style: 'font-weight:600' }), h('div', { 'class': 'viv-sub', text: f.matricula + (f.asignado ? ' · asignado' : '') })]),
+        h('td', { text: f.grupo || '' }),
+        h('td', {}, [h('span', { 'class': 'viv-estado viv-' + f.estado, text: VIVO_TEXTO[f.estado] || f.estado })]),
+        h('td', { text: detalleVivo(f, d, v.recibido || Date.now()) }),
+        h('td', {}, [h('span', { 'class': 'viv-salidas' + (sal > 0 ? ' alerta' : '') + (sal >= d.max_salidas ? ' max' : ''), text: sal + ' / ' + d.max_salidas })])
+      ]));
+    });
+    tabla.appendChild(tb);
+    nodo.appendChild(h('div', { 'class': 'table-scroll' }, [tabla]));
+  }
+  function vistaEnVivo() {
+    var v = est.vivo, m = v.materia;
+    var card = h('div', { 'class': 'card' });
+    card.appendChild(h('div', { 'class': 'exa-cabecera' }, [
+      h('div', {}, [h('h2', { style: 'margin:0', text: 'En vivo · ' + m.nombre }), h('div', { 'class': 'exa-item-meta', text: textoHorario(m) })]),
+      h('div', { 'class': 'row', style: 'margin:0' }, [
+        boton('Actualizar', 'secondary', function () { cargarEnVivo(); }),
+        boton('Volver a mis exámenes', 'secondary', function () { cerrarEnVivo(); })
+      ])
+    ]));
+    var nodo = h('div');
+    v.nodo = nodo;
+    pintarContenidoVivo(nodo);
+    card.appendChild(nodo);
+    return card;
+  }
+
   // --- Lista de exámenes (rediseño 6/dic/2026) ---------------------------------------------------
   // PRISMAL MESH. Los exámenes se agrupan por MATERIA (INGLÉS I, INGLÉS VI...) y dentro de cada materia por
   // unidad, tipo y versión. Arriba hay buscador y filtros por estado. Cada fila muestra estado, horario y
@@ -1203,6 +1413,7 @@
       chipEstado(estado),
       h('div', { 'class': 'exa-item-acciones' }, [
         boton('Preguntas', '', function () { abrirPreguntas(m); }),
+        boton('En vivo', 'secondary', function () { abrirEnVivo(m); }),
         boton(editando ? 'Cerrar' : 'Ajustes', 'secondary', function () {
           if (editando) { delete est.admEditando[m.id]; if (est.asig && String(est.asig.materiaId) === String(m.id)) est.asig = null; est.eliminando = null; }
           else est.admEditando[m.id] = true;
@@ -1529,16 +1740,17 @@
     if (est.ocupado && est.ocupado !== 'Analizando...') raiz.appendChild(h('p', { 'class': 'helptext', text: est.ocupado }));
     if (est.msg) raiz.appendChild(h('p', { 'class': 'exa-aviso', text: '✓ ' + est.msg }));
     if (est.err) raiz.appendChild(h('p', { 'class': 'exa-aviso error', style: 'white-space:pre-wrap', text: est.err }));
+    if (est.altaRoster && est.altaRoster.alumnos && est.altaRoster.alumnos.length) raiz.appendChild(vistaAltaRoster());
     if (!sinSesion) {
       if (navigator.onLine === false) raiz.appendChild(h('p', { 'class': 'helptext', text: 'Sin conexión: puedes pegar y analizar el script; subirlo o editar requiere internet.' }));
       var tabs = h('div', { 'class': 'exa-tabs', role: 'tablist' });
       [['admin', 'Mis exámenes'], ['subir', 'Subir examen']].forEach(function (t) {
         var b = h('button', { type: 'button', role: 'tab', 'class': 'exa-tab' + (est.sub === t[0] ? ' on' : ''), 'aria-selected': est.sub === t[0] ? 'true' : 'false', text: t[1] });
-        b.addEventListener('click', function () { est.sub = t[0]; est.preg = null; try { localStorage.setItem('fsExamenesSub', t[0]); } catch (e) {} pintar(); });
+        b.addEventListener('click', function () { est.sub = t[0]; est.preg = null; pararVivo(); est.vivo = null; try { localStorage.setItem('fsExamenesSub', t[0]); } catch (e) {} pintar(); });
         tabs.appendChild(b);
       });
       raiz.appendChild(tabs);
-      if (est.sub === 'admin') raiz.appendChild(est.preg ? vistaPreguntas() : vistaAdministrar());
+      if (est.sub === 'admin') raiz.appendChild(est.preg ? vistaPreguntas() : (est.vivo ? vistaEnVivo() : vistaAdministrar()));
       else {
         raiz.appendChild(vistaMateria());
         raiz.appendChild(vistaScript());

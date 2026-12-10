@@ -17,17 +17,18 @@ cuando hay internet, sincroniza con el Excel institucional en Google Drive.
 4. **Fechas de Excel siempre en UTC:** escribir con `Date.UTC(...)` (`excelFechaSerial`) y leer con `getUTCFullYear/getUTCMonth/getUTCDate`. Leer con getters locales desplaza un día en zonas UTC negativas (México) y duplica columnas.
 5. **No asumir que las fechas empiezan en la columna de nombre + 1:** en la hoja real son `ALUMNO`, `Grupo`, `No. EQUIPO` y después las fechas (el bloque empieza en la primera cabecera que sea `Date`). `Grupo` y `No. EQUIPO` nunca se tocan al mover/compactar columnas de fechas.
 6. **Antes de editar en lote el xlsx real:** hacer copia, simulación (dry-run), comparar encabezados contra la copia y pedir confirmación.
-7. **Proyecto solo de escritorio Windows (Electron):** ya no hay versión Android ni carpeta `www/`; no hay que sincronizar copias. Se edita directamente `app.js`, `index.html`, `styles.css` y `vendor/`.
+7. **Admin en Windows Y en APK, siempre los dos (regla del 9/dic/2026):** toda mejora de Admin va obligatoriamente en el Admin de Windows (Electron, este repo) y en el **APK de Admin** (repo privado `ManuelBuapmx/FullStatus-Admin-Android`). El APK no tiene copia del código: en cada compilación toma este repo y empaqueta los archivos que carga `index.html`. Por eso se sigue editando solo aquí (`app.js`, `index.html`, `styles.css`, `supabase-*.js`, `vendor/`) y, después de subir el cambio, se compila el APK (Actions → «APK FullStatus Admin» → Run workflow). No hay carpeta `www/` en este repo. Lo que sea solo de Electron (Drive con Google, actualizador, media pantalla) debe seguir funcionando o esconderse sin error fuera de Electron.
 8. No subir credenciales, tokens ni datos personales de asistencia.
 9. Mantener el idioma español de la interfaz y el estilo visual existente.
 10. No usar `confirm()`, `alert()` ni `prompt()` nativos (Electron): usar `confirmar` / `pedirTexto`.
 
 ## Plataformas y arquitectura
 
-Aplicación web de una sola página, en JavaScript puro (sin framework ni bundler), que se usa como programa de escritorio de Windows (Electron). Los destinos Android y web quedaron descartados.
+Aplicación web de una sola página, en JavaScript puro (sin framework ni bundler), que se usa como programa de escritorio de Windows (Electron) y, desde el 9/dic/2026, también como **APK de Admin** para Android (Capacitor, armado desde este mismo código en el repo `FullStatus-Admin-Android`).
 
 | Destino | Cómo funciona |
 |---|---|
+| Android (APK de Admin) | Repo privado `ManuelBuapmx/FullStatus-Admin-Android`: su workflow descarga ESTE repo, copia a `www/` los archivos que carga `index.html` (`scripts/preparar-www.cjs`), agrega un `meta viewport` ancho (1100 px, zoom con dos dedos) y compila con Capacitor 7 (`com.fullstatus.admin`, firma fija para actualizar sin desinstalar). Los datos locales (grupos, listas) son del teléfono. No disponible ahí: Drive con Google (Google no permite ese inicio de sesión en WebView), actualizador y media pantalla. |
 | Windows (Electron) | `electron-main.cjs` levanta un servidor local interno en el puerto 5173 y abre una ventana apuntando a él (necesario para el inicio de sesión de Google). Sirve solo los archivos de la interfaz (los de `index.html`, `vendor/` y `fonts/`); cualquier otra ruta (`.git`, `package.json`, código del proceso principal, etc.) responde 403 y una URL mal formada responde 400. Se empaqueta con electron-builder (target `nsis`). |
 
 - **Archivo de lógica único:** `app.js` es una IIFE con todo el código; `index.html` solo contiene el esqueleto (cabecera, 6 pestañas, panel y toast) y `app.js` renderiza el resto.
@@ -87,6 +88,9 @@ Pestaña **Exámenes** (`supabase-examenes.js`; `app.js` solo la llama desde `re
 - **Subida segura:** *Reemplazar* ahora solo afecta a **las preguntas activas de la misma unidad** (antes desactivaba toda la materia); las otras unidades no se tocan. Cada examen (unidad de una materia/tipo) es **independiente y su numeración empieza en 1**. Si la unidad todavía no tiene preguntas activas se sube directo, sin preguntar; la opción *Reemplazar*/*Agregar* solo aparece cuando ya hay un examen activo en esa unidad (*Agregar* continúa después del orden más alto de esa unidad). Inserta las preguntas nuevas **desactivadas** → desactiva las anteriores → activa las nuevas (si falla a la mitad el alumno nunca se queda sin examen; el mensaje dice cómo quedó). *Agregar* las inserta activas al final del orden y avisa si ya existen con el mismo texto. Cada paso comprueba las filas afectadas (RLS). Las preguntas anteriores se desactivan, **no se borran**.
 - **Qué NO hace:** no activa la materia, no fija horarios ni asigna alumnos (eso sigue en `admin.html`; una materia nueva se crea **desactivada**), no edita preguntas sueltas ni las borra, no lee la respuesta correcta.
 - **Offline primero:** analizar no necesita internet; cargar materias y subir sí. Sin internet o sin sesión no se rompe nada de lo demás.
+- **En vivo (9/dic/2026):** botón «En vivo» en cada examen de «Mis exámenes». Muestra quién tiene acceso y en qué va: *Contestando* (desde qué hora, cuántas lleva contestadas y cuántos minutos le quedan), *Sin entrar*, *Sin asignar* (lo necesita porque reprobó la etapa anterior, pero no está asignado), *Terminado* (aciertos, calificación y hora), *Expulsado*, *Anulado*, *No presentó*, *Bloqueado*, *Otra versión*, y la columna **Salidas** (veces que salió de la app y volvió; al pasar del máximo se anula). Se actualiza sola cada 10 s mientras está abierta y la ventana se ve. Datos: RPC `examen_en_vivo(p_materia_id)` (Supabase, solo administradores).
+- **Cambio de versión (9/dic/2026):** si al asignar marcas a alguien que ya PRESENTÓ otra versión del mismo examen, se pide confirmación y, al guardar, se borra ese resultado anterior (RPC `borrar_resultados_otras_versiones`): el válido es el último. En la captura automática cuenta la versión asignada y, si no hay asignación que decida, el resultado más reciente (antes era el mejor).
+- **Alumno que no está en tu lista (9/dic/2026):** al asignar, quien es de un grupo que tienes en FullStatus (mismo grupo y materia) pero no está en su lista se marca «No está en tu lista de …»; al guardar se ofrece **Agregar a la lista de FullStatus** (`window.FullStatusRoster`, definido en `app.js`).
 - **Decisión que cambia (2026-11-05):** hasta ahora la app solo *leía* Resultados y publicaba asistencias/calificaciones mediante funciones RPC. Esta pestaña **escribe directamente** en las tablas `materias` y `preguntas` del proyecto de exámenes, con la sesión de administrador y las políticas RLS "admin" que ya usa `admin.html`. Por eso `window.FullStatusSupabase.rest` se agregó a `supabase-asistencias.js`.
 
 ## Sincronización con Google Drive / Excel institucional
@@ -141,6 +145,33 @@ powershell -ExecutionPolicy Bypass -File .\actualizar.ps1 -Probar
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-09 22:30 (México) — Admin: vista En vivo, cambio de versión, alumnos fuera de la lista y etapas publicadas (Windows + APK)
+
+- **Regla nueva:** toda mejora de Admin va en Windows y en el APK de Admin. Se creó la compilación del APK en `ManuelBuapmx/FullStatus-Admin-Android` a partir de este mismo código (ver «Plataformas y arquitectura»).
+- **En vivo** (`supabase-examenes.js`: `abrirEnVivo`, `cargarEnVivo`, `pintarContenidoVivo`, `vistaEnVivo`; estilos `.viv-*` en `styles.css`): lista en vivo por examen con estado, avance, calificación y salidas de la app. Se refresca cada 10 s solo mientras está abierta (se detiene al salir de la vista o de la sub-pestaña).
+- **Cambio de versión** (`abrirAsignacion` carga aciertos de las otras versiones en `a.resOtra`; `guardarAsignacion` pide confirmación y llama `borrar_resultados_otras_versiones`): el resultado anterior se borra y solo cuenta el último.
+- **Captura automática** (`aplicarExamenesAuto`, `app.js`): con varias versiones cuenta la ASIGNADA y, si no hay asignación que decida, la MÁS RECIENTE (antes, el mejor puntaje; ver entrada del 2026-12-03 16:45). Se revisaron los datos reales: todos los alumnos con dos resultados tienen una versión asignada, así que ninguna calificación capturada cambia.
+- **Alumno fuera de la lista** (`window.FullStatusRoster.gruposDeMateria/agregar` en `app.js`; `fueraDeListaUno`, `alumnosFueraDeLista`, `vistaAltaRoster` en `supabase-examenes.js`).
+- **Remedial/Extraordinarios ya publicados** (`aplicarOficialesAutomatico`): además de los oficiales, trae `obtener_etapas_publicadas` (los 0 automáticos de quien no presentó y lo capturado directo en Supabase) y llena solo celdas vacías, marcadas como automáticas (`autoEtapa`) para que un resultado en línea pueda actualizarlas. Antes, publicar la lista con esas celdas vacías las borraba.
+- **Supabase (migración `admin_vista_en_vivo_versiones_y_etapas_publicadas`):** `examen_en_vivo`, `borrar_resultados_otras_versiones`, `obtener_etapas_publicadas`; las tres exigen administrador y solo las puede ejecutar el rol `authenticated`.
+- **Probado** en Chrome (Playwright) con datos simulados: vista En vivo (filtros, orden, minutos restantes, salidas), confirmación y borrado al cambiar de versión, aviso y alta en la lista; y en la app completa: `FullStatusRoster` y llenado de etapas publicadas (7.25 y 0) con `autoEtapa`. Las funciones de Supabase se probaron contra los exámenes reales del 9/dic (Inglés IX U2 Remedial A y B).
+
+### 2026-12-09 21:45 (México) — Supabase: el examen cierra puntual a la hora de su horario
+
+- Si el horario del examen (o de la asignación del alumno) cierra antes de que se cumplan sus 60 minutos, el examen termina a esa hora y se califica lo que alcanzó a contestar. La app del alumno ya toma el tiempo restante del servidor, así que su reloj marca el tiempo real. Funciones nuevas `_cierre_ventana`, `_limite_intento`, `_limite_con_gracia` (30 s de red tras el cierre del horario; 120 s tras los 60 min) usadas por `iniciar_intento`, `obtener_preguntas`, `guardar_progreso`, `calificar_examen`, `_cerrar_agotado` y la tarea `_cerrar_intentos_vencidos` (cada minuto). Sin cambios en FullStatus.
+
+### 2026-12-09 19:55 (México) — 10A: SANDOVAL MENDOZA JESUS se agrega a la lista una sola vez
+
+- `ALTAS_ROSTER` / `agregarAltasRoster` (`app.js`): agrega al final de los grupos 10A a un alumno que ya existía en Supabase pero faltaba en la lista local. Queda registrado en `estado.altasHechas`: si se borra a mano, no reaparece. En Supabase su fila de Unidad 2 de Inglés IX quedó `protegido` (en ceros) hasta que se capturen sus calificaciones reales.
+
+### 2026-12-09 15:10 (México) — Búsqueda de alumnos por palabras en cualquier orden
+
+- Al asignar un examen y en Resultados, «brandon bravo» no encontraba a «PEREZ BRAVO BRANDON URIEL»: se buscaba el texto completo en el mismo orden. Ahora basta con que estén todas las palabras, en cualquier orden y sin acentos (`vistaAsignacion` en `supabase-examenes.js`, `resultadosFiltrados` en `app.js`).
+
+### 2026-12-09 14:28 (México) — Supabase: remediales y extraordinarios solo para alumnos asignados
+
+- `_motivo_no_disponible`: un remedial o extraordinario sin asignación del alumno ya no está disponible (antes bastaba con tener la unidad reprobada, y alumnos que no estaban en el salón pudieron presentarlo). Para aplicarlo hay que asignar en «Ajustes» a los alumnos presentes.
 
 ### 2026-12-07 12:35 (México) — La lista de Remedial se llena sola con el examen en línea
 
@@ -526,6 +557,9 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 - Los grupos nuevos generan su pestaña clonando la hoja "Plantilla".
 
 ## Pendientes conocidos
+
+- **Mejoras pedidas (9/dic/2026), pendientes:** app del alumno: aviso en el reloj cuando el horario cierra antes de los 60 min y mensaje al cerrarse; ambas apps: avisar en el momento en que el alumno sale de la app (hoy la salida se cuenta cuando vuelve a entrar) y botón de **Expulsar / Quitar acceso** en «En vivo» con mensaje claro en la app del alumno; seguridad: llave de firma fija del APK del alumno, exigir contraseña, versión mínima obligatoria y permisos por defecto de tablas nuevas en Supabase.
+- APK de Admin: sin ícono propio (usa el de Capacitor); falta probarlo en un teléfono real.
 
 - Exámenes asignados: no hay edición de las fechas propias por alumno (`abre_en`/`cierra_en` de `asignaciones`) desde FullStatus; hoy se conservan las que ya existan.
 

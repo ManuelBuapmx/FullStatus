@@ -2725,6 +2725,14 @@
           if(rOe && rOe.sinSesion) return;
           oe = Array.isArray(rOe) ? rOe : [];
         }catch(eOe){ if(eOe instanceof TypeError) throw eOe; oe = []; }
+        // PRISMAL MESH (9/dic/2026): remedial/extraordinarios YA PUBLICADOS en Supabase (ceros automáticos de quien no presentó y
+        // calificaciones capturadas directo en la nube). Van DESPUÉS de los oficiales: solo llenan celdas que sigan vacías y se marcan
+        // como automáticas, así un resultado del examen en línea puede actualizarlas. Sin esto, publicar la lista los borraba.
+        try{
+          var rPub = await api.rpc("obtener_etapas_publicadas", args);
+          if(rPub && rPub.sinSesion) return;
+          if(Array.isArray(rPub)) oe = oe.concat(rPub.map(function(x){ x._pub = true; return x; }));
+        }catch(ePub){ if(ePub instanceof TypeError) throw ePub; }
         if(!of.length && !oe.length) continue;
         if(!Array.isArray(g.unidades)) g.unidades = [];
         var nombresOf = {};
@@ -2778,6 +2786,11 @@
           var actualE = datosE.etapas[etapaId][est.id];
           if(actualE != null && String(actualE).trim() !== "") return;
           datosE.etapas[etapaId][est.id] = String(Number(o.total));
+          if(o._pub){
+            if(!datosE.autoEtapa) datosE.autoEtapa = {};
+            if(!datosE.autoEtapa[etapaId]) datosE.autoEtapa[etapaId] = {};
+            datosE.autoEtapa[etapaId][est.id] = String(Number(o.total));
+          }
           cambioCalif = true;
         });
       }
@@ -2934,6 +2947,27 @@
       if(m && !vistos[k]){ vistos[k] = true; lista.push(m); }
     });
     return lista.sort(function(x, y){ return x.localeCompare(y, "es"); });
+  };
+  // PRISMAL MESH (9/dic/2026): la pestaña Exámenes (supabase-examenes.js) usa esto para saber si un alumno al que se le asigna
+  // un examen está en la lista local de su grupo y, si no, ofrecer agregarlo (como el botón «Agregar» de Grupos).
+  window.FullStatusRoster = {
+    gruposDeMateria: function(materia){
+      var k = claveTexto(materia);
+      if(!k) return [];
+      return state.grupos.filter(function(g){ var km = claveTexto(g.materia); return km && (km === k || k.indexOf(km + " ") === 0); })
+        .map(function(g){ return {id: g.id, grupo: g.grupoBase || g.nombre || "", materia: g.materia || "", nombres: (g.estudiantes || []).map(function(e){ return e.nombre; })}; });
+    },
+    agregar: function(grupoId, nombre){
+      var g = state.grupos.find(function(x){ return x.id === grupoId; });
+      var n = String(nombre || "").trim().toUpperCase();
+      if(!g || !n) return false;
+      if(!Array.isArray(g.estudiantes)) g.estudiantes = [];
+      if(g.estudiantes.some(function(e){ return claveTexto(e.nombre) === claveTexto(n); })) return false;
+      g.estudiantes.push({id: uid(), nombre: n});
+      pasarIndex = null;
+      saveState();
+      return true;
+    }
   };
   window.FullStatusCalifExport = function(){
     function r2(n){ return Math.round(n * 100) / 100; }
@@ -3151,10 +3185,10 @@
       }
       var mejor = null;
       lista.forEach(function(c){
-        // Mismo tipo de examen (varias versiones o intentos): cuenta el MEJOR puntaje, no el más reciente; así una versión
-        // anulada o agotada con 0 no borra una calificación buena. A igualdad, el más reciente.
-        var fc = c.f.correctas / c.f.total, fm = mejor ? mejor.f.correctas / mejor.f.total : -1;
-        if(!mejor || c.rango > mejor.rango || (c.rango === mejor.rango && (fc > fm || (fc === fm && String(c.f.creado_en) > String(mejor.f.creado_en))))) mejor = c;
+        // CAMBIO (9/dic/2026, regla del profesor): con varias versiones del mismo examen cuenta la versión ASIGNADA (filtro de
+        // arriba) y, si no hay asignación que decida, el ÚLTIMO resultado (no el mejor). Al mover a un alumno de versión, la
+        // pestaña Exámenes borra el resultado anterior, así que normalmente solo queda uno.
+        if(!mejor || c.rango > mejor.rango || (c.rango === mejor.rango && String(c.f.creado_en) > String(mejor.f.creado_en))) mejor = c;
       });
 
       var frac0 = mejor.f.correctas / mejor.f.total;

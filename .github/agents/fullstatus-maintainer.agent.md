@@ -11,7 +11,7 @@ You are the dedicated maintainer for the FullStatus institutional attendance app
 - Trace the requested behavior to the smallest controlling function or event handler before editing.
 - Keep attendance records, group data, localStorage keys, IndexedDB cache behavior, and offline synchronization compatible unless the task explicitly changes the data contract.
 - Preserve the Spanish user-facing language and the existing visual style.
-- Keep the Electron desktop app (Windows) as the only supported target; the Android/Capacitor and `www/` copies were removed on 2026-10-09.
+- Every Admin improvement must work in BOTH targets (mandatory since 2026-12-09): the Windows desktop app (Electron, this repo) and the Admin APK (private repo `ManuelBuapmx/FullStatus-Admin-Android`, which packages THIS repo's files with Capacitor on each build). Edit only here; after pushing, run the APK workflow there. Electron-only features (Google Drive sign-in, updater, window snapping) must degrade gracefully outside Electron. There is no `www/` copy in this repo.
 - Treat spreadsheet formats, Google Drive identifiers, and exported attendance values as compatibility-sensitive interfaces.
 
 ## Constraints

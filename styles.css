@@ -308,6 +308,22 @@ input[type=datetime-local], input[type=search]{min-height:44px;font-family:inher
 .exa-detalle .row{margin-top:8px;}
 .exa-aviso{margin:8px 0;padding:8px 12px;border-radius:var(--radius);background:#f0fdf4;color:#166534;font-weight:600;font-size:.9rem;}
 .exa-aviso.error{background:#fef2f2;color:#991b1b;}
+/* Vista «En vivo» de un examen (9/dic/2026) */
+.exa-badge.aviso{background:#fef3c7;color:#92400e;border:1px solid #fde68a;}
+.viv-tabla{width:100%;border-collapse:collapse;font-size:.9rem;}
+.viv-tabla th{text-align:left;font-size:.78rem;color:var(--muted, #64748b);font-weight:700;padding:6px 8px;border-bottom:2px solid var(--line, #e2e8f0);white-space:nowrap;}
+.viv-tabla td{padding:7px 8px;border-bottom:1px solid var(--line, #e2e8f0);vertical-align:top;}
+.viv-sub{font-size:.75rem;color:var(--muted, #64748b);}
+.viv-estado{display:inline-block;white-space:nowrap;font-size:.76rem;font-weight:700;padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#475569;}
+.viv-contestando{background:#dbeafe;color:#1e40af;}
+.viv-cerrando{background:#e0e7ff;color:#3730a3;}
+.viv-sin_entrar{background:#fef3c7;color:#92400e;}
+.viv-sin_asignar{background:#ffedd5;color:#9a3412;}
+.viv-terminado{background:#dcfce7;color:#166534;}
+.viv-expulsado,.viv-anulado,.viv-no_presento{background:#fee2e2;color:#991b1b;}
+.viv-salidas{font-weight:700;color:#64748b;white-space:nowrap;}
+.viv-salidas.alerta{color:#b45309;}
+.viv-salidas.max{color:#b91c1c;}
 .exa-barra{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0 6px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:var(--radius);}
 .exa-resumen{font-weight:700;flex:1 1 auto;}
 .exa-check{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;color:var(--ink-soft);cursor:pointer;}
