@@ -3194,7 +3194,7 @@
       var frac0 = mejor.f.correctas / mejor.f.total;
       if(etapaId){
         // La etapa se captura siempre en 0-10 (el tope de 8 se aplica al publicar).
-        var txtEt = String(Math.round(frac0 * 10 * 100) / 100);
+        var txtEt = String(redondear1(frac0 * 10));   // un decimal (9/dic/2026)
         if(!datos.etapas) datos.etapas = {};
         if(!datos.etapas[etapaId]) datos.etapas[etapaId] = {};
         if(!datos.autoEtapa) datos.autoEtapa = {};
@@ -3223,7 +3223,7 @@
         }
         valor = frac * mx;
       } else valor = frac * 10;
-      var txt = String(Math.round(valor * 100) / 100);
+      var txt = String(redondear1(valor));   // un decimal (9/dic/2026)
 
       var actual = (datos.alumnos[e.id] || {}).examen;
       var vacio = actual == null || String(actual).trim() === "";
@@ -3276,11 +3276,30 @@
     return examAuto.msg || "No se pudieron consultar los exámenes.";
   }
 
+  // PRISMAL MESH (9/dic/2026): las calificaciones se muestran con UN decimal. Internamente se sigue calculando con
+  // precisión completa; solo cambia cómo se ve (tabla, listas de etapas, PDF y «Copiar para pegar en Excel»).
+  function redondear1(n){ return Math.round((Number(n) + 1e-9) * 10) / 10; }
+  function fmt1(n){ var x = Number(n); return isFinite(x) ? redondear1(x).toFixed(1) : ""; }
+  // Para valores capturados (examen, trabajos, participación, extra): si traen más de un decimal se muestran con uno;
+  // los enteros (p. ej. 13 trabajos) y el texto se dejan como están.
+  function fmtValor1(v){
+    if(v == null) return "";
+    var t = String(v).trim(); if(t === "") return "";
+    var x = Number(t.replace(",", "."));
+    if(!isFinite(x) || /^-?\d+(\.\d)?$/.test(t.replace(",", "."))) return t;
+    return String(redondear1(x));
+  }
+  // Regla de redondeo para CAPTURAR (indicada por el profesor el 9/dic/2026): sobre el total con un decimal, si es menor a 7
+  // se redondea hacia abajo; a partir de 7, .5 o más sube y menos de .5 baja. Ej.: 6.9 → 6 · 7.4 → 7 · 7.5 → 8 · 9.5 → 10.
+  function califParaCapturar(total){
+    var t = redondear1(total);
+    return t < 7 ? Math.floor(t) : Math.floor(t + 0.5 + 1e-9);
+  }
   function htmlCeldaFaltas(f, max){
     return '<b'+(f.excedeFaltas ? ' style="color:var(--falta)"' : '')+'>'+f.faltas+'</b>'+(max != null ? ' / '+max : '');
   }
   function htmlCeldaTotal(f){
-    return '<b>'+f.total+'</b>'+(f.oficial ? '<sup>●</sup>' : '')
+    return '<b>'+fmt1(f.total)+'</b>'+(f.oficial ? '<sup>●</sup>' : '')
       + (f.excedeFaltas ? '<div style="color:var(--falta);font-size:.66rem;font-weight:700;line-height:1.1;">Reprobado por faltas</div>' : '');
   }
   function refrescarTotalesCalif(){
@@ -3468,7 +3487,7 @@
       var n = capturada ? Math.min(10, numCalif(raw)) : null;
       var res = n == null ? "—" : (n >= min ? '<b style="color:#15803d;">Aprobado</b>' : '<b style="color:var(--falta);">Reprobado</b>');
       if(n != null && n > TOPE_REGULARIZACION) res += ' <small style="color:#64748b;">(se publica con '+TOPE_REGULARIZACION+')</small>';
-      h += '<tr><td style="text-align:left;">'+esc(x.est.nombre)+'</td><td>'+(Math.round(x.previa * 100) / 100)+(x.porFaltas ? ' <small style="color:var(--falta);font-weight:700;">por faltas</small>' : '')+'</td>'
+      h += '<tr><td style="text-align:left;">'+esc(x.est.nombre)+'</td><td>'+fmt1(x.previa)+(x.porFaltas ? ' <small style="color:var(--falta);font-weight:700;">por faltas</small>' : '')+'</td>'
         + '<td><input type="text" inputmode="decimal" class="calif-input" data-calif-etapa="'+etapaId+'" data-estudiante="'+esc(x.est.id)+'" value="'+esc(capturada ? raw : "")+'"></td>'
         + '<td>'+res+'</td></tr>';
     });
@@ -3546,7 +3565,8 @@
       html += '</select></div>';
     }
     html += '<button class="btn" id="btnPublicarCalif" title="Publica las calificaciones de este grupo en Supabase (app del alumno)">☁ Publicar calificaciones</button>';
-    html += '<button class="btn secondary" id="btnPdfCalif">Generar PDF</button>';
+    html += '<button class="btn secondary" id="btnPdfCalif" title="Tabla completa: asistencias, faltas, examen, participación, extra, trabajos y total, con un decimal">PDF desglosado</button>';
+    html += '<button class="btn secondary" id="btnPdfCaptura" title="Solo nombres y calificación total ya redondeada para capturarla">PDF para capturar</button>';
     html += '<button class="btn secondary" id="btnCopiarCalif">Copiar para pegar en Excel</button>';
     html += '</div>';
     if(calEtapa === "ordinario"){
@@ -3676,21 +3696,50 @@
       var d = r.datos.alumnos[f.estudiante.id] || {};
       html += '<tr><td class="n">'+esc(f.estudiante.nombre)+'</td><td>'+f.asist+' / '+r.dias+'</td>';
       html += '<td'+(f.excedeFaltas ? ' style="color:#b91c1c;font-weight:700"' : '')+'>'+f.faltas+'</td>';
-      html += '<td>'+esc(d.examen || "")+'</td><td>'+esc(d.partic || "")+'</td><td>'+esc(d.extra || "")+'</td><td>'+esc(d.trab || "")+'</td>';
-      html += '<td><b>'+f.total+'</b>'+(f.excedeFaltas ? '<br><small style="color:#b91c1c;font-weight:700">Reprobado por faltas</small>' : '')+'</td></tr>';
+      html += '<td>'+esc(fmtValor1(d.examen))+'</td><td>'+esc(fmtValor1(d.partic))+'</td><td>'+esc(fmtValor1(d.extra))+'</td><td>'+esc(fmtValor1(d.trab))+'</td>';
+      html += '<td><b>'+fmt1(f.total)+'</b>'+(f.excedeFaltas ? '<br><small style="color:#b91c1c;font-weight:700">Reprobado por faltas</small>' : '')+'</td></tr>';
     });
     html += '</tbody></table>';
     html += '<div class="pie">Generado el '+displayFecha(todayISO())+' a las '+String(hoy.getHours()).padStart(2,"0")+':'+String(hoy.getMinutes()).padStart(2,"0")+' con FullStatus. La asistencia incluye faltas justificadas y la regla de 3 retardos = 1 falta y 2 asistencias.</div>';
     return html + '</body></html>';
   }
-  // En Electron se genera el PDF desde el proceso principal (guardar como...);
-  // fuera de Electron se usa el cuadro de impresión del sistema como respaldo.
-  async function generarPdfCalificaciones(){
-    var g = grupoActivo(); if(!g) return;
-    var u = unidadCalifActual(g);
-    if(!u){ showToast("Define primero las unidades del grupo."); return; }
-    var html = htmlReporteCalif(g, calcularCalificaciones(g, u));
-    var nombre = "Calificaciones " + g.nombre + " " + u.nombre;
+  // PDF «para capturar» (9/dic/2026): solo número, nombre y calificación total YA REDONDEADA con la regla de captura
+  // (califParaCapturar). Hoja carta vertical; quien queda abajo del mínimo aprobatorio o excede faltas se marca en rojo.
+  function htmlReporteCaptura(g, r){
+    var u = r.unidad, min = CALIF_MINIMA[r.modeloId], hoy = new Date();
+    var n = r.filas.length;
+    var fs = n <= 30 ? 12 : (n <= 40 ? 11 : 10);
+    var pad = n <= 30 ? 4 : (n <= 40 ? 3 : 2);
+    var html = '<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><title>Calificaciones para capturar</title><style>';
+    html += '@page{size:letter portrait;margin:12mm;}';
+    html += '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}';
+    html += 'body{font-family:"Segoe UI",Arial,sans-serif;font-size:'+fs+'px;color:#0f172a;margin:0;}';
+    html += 'h1{font-size:17px;margin:0 0 2px;}.sub{color:#475569;margin-bottom:8px;font-size:10px;}';
+    html += 'table{border-collapse:collapse;width:100%;}thead{display:table-header-group;}tr{page-break-inside:avoid;}';
+    html += 'th,td{border:1px solid #64748b;padding:'+pad+'px 8px;}th{background:#e2e8f0;font-size:10px;text-align:center;}';
+    html += 'td.num{width:34px;text-align:center;color:#475569;}td.cal{width:120px;text-align:center;font-size:'+(fs+3)+'px;font-weight:700;}';
+    html += '.rep{color:#b91c1c;}.nota{display:block;font-size:8px;font-weight:700;}.pie{margin-top:8px;color:#64748b;font-size:8.5px;line-height:1.35;}';
+    html += '</style></head><body>';
+    html += '<h1>Calificaciones para capturar — '+esc(g.nombre)+'</h1>';
+    html += '<div class="sub">'+esc(u.nombre)+' ('+displayFecha(u.desde)+' - '+displayFecha(u.hasta)+')'+(g.materia ? ' · Materia: '+esc(g.materia) : '')+(g.profesor ? ' · Profesor: '+esc(g.profesor) : '')+' · Mínimo aprobatorio: '+min+'</div>';
+    html += '<table><thead><tr><th>No.</th><th style="text-align:left;">Nombre</th><th>Calificación</th></tr></thead><tbody>';
+    var hayFaltas = false;
+    r.filas.forEach(function(f, i){
+      var c = califParaCapturar(f.total);
+      var rep = c < min || f.excedeFaltas;
+      if(f.excedeFaltas) hayFaltas = true;
+      html += '<tr><td class="num">'+(i + 1)+'</td><td>'+esc(f.estudiante.nombre)+'</td>';
+      html += '<td class="cal'+(rep ? ' rep' : '')+'">'+c+(f.excedeFaltas ? '<span class="nota">Reprobado por faltas</span>' : '')+'</td></tr>';
+    });
+    html += '</tbody></table>';
+    html += '<div class="pie">Calificación redondeada del total de la unidad (un decimal): menos de 7 se redondea hacia abajo; a partir de 7, .5 o más sube (6.9 → 6 · 7.4 → 7 · 7.5 → 8). En rojo: abajo del mínimo aprobatorio'+(hayFaltas ? ' o reprobado por faltas' : '')+'.<br>Generado el '+displayFecha(todayISO())+' a las '+String(hoy.getHours()).padStart(2,"0")+':'+String(hoy.getMinutes()).padStart(2,"0")+' con FullStatus.</div>';
+    return html + '</body></html>';
+  }
+  // Imprimir / guardar un reporte en PDF en cualquier plataforma (regla: Admin de Windows y APK de Admin, siempre los dos):
+  //  - Windows (Electron): lo genera el proceso principal y pide dónde guardarlo (window.fullstatusPDF).
+  //  - APK de Admin (Android): complemento nativo «Impresion» de Capacitor → cuadro de impresión de Android («Guardar como PDF»).
+  //  - Otro navegador: cuadro de impresión del sistema.
+  async function imprimirReporte(html, nombre){
     if(window.fullstatusPDF && window.fullstatusPDF.generar){
       try{
         var res = await window.fullstatusPDF.generar(html, nombre);
@@ -3702,6 +3751,13 @@
       }
       return;
     }
+    var cap = window.Capacitor;
+    var imp = cap && ((cap.Plugins && cap.Plugins.Impresion) || (typeof cap.registerPlugin === "function" && cap.isNativePlatform && cap.isNativePlatform() ? cap.registerPlugin("Impresion") : null));
+    if(imp && typeof imp.imprimir === "function"){
+      try{ await imp.imprimir({html: html, nombre: nombre}); showToast("Elige «Guardar como PDF» en la impresora para guardarlo."); }
+      catch(err){ console.error(err); showToast("No se pudo abrir la impresión: " + (err && err.message ? err.message : err)); }
+      return;
+    }
     var marco = document.createElement("iframe");
     marco.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
     document.body.appendChild(marco);
@@ -3711,6 +3767,18 @@
       setTimeout(function(){ if(marco.parentNode) marco.parentNode.removeChild(marco); }, 1500);
     };
     marco.srcdoc = html;
+  }
+  async function generarPdfCalificaciones(){
+    var g = grupoActivo(); if(!g) return;
+    var u = unidadCalifActual(g);
+    if(!u){ showToast("Define primero las unidades del grupo."); return; }
+    await imprimirReporte(htmlReporteCalif(g, calcularCalificaciones(g, u)), "Calificaciones " + g.nombre + " " + u.nombre);
+  }
+  async function generarPdfCaptura(){
+    var g = grupoActivo(); if(!g) return;
+    var u = unidadCalifActual(g);
+    if(!u){ showToast("Define primero las unidades del grupo."); return; }
+    await imprimirReporte(htmlReporteCaptura(g, calcularCalificaciones(g, u)), "Calificaciones para capturar " + g.nombre + " " + u.nombre);
   }
 
   // =========================================================
@@ -3880,6 +3948,8 @@
     });
     var btnPdfCalif = document.getElementById("btnPdfCalif");
     if(btnPdfCalif) btnPdfCalif.addEventListener("click", generarPdfCalificaciones);
+    var btnPdfCaptura = document.getElementById("btnPdfCaptura");
+    if(btnPdfCaptura) btnPdfCaptura.addEventListener("click", generarPdfCaptura);
     var btnPublicarCalif = document.getElementById("btnPublicarCalif");
     if(btnPublicarCalif) btnPublicarCalif.addEventListener("click", async function(){
       var api = window.FullStatusCalificacionesSupabase;
@@ -3904,7 +3974,7 @@
       var filas = [["Nombre","Asistencias","Faltas","Exámen","Partic.","Extra","Trabajos en clase","Total","Observación"]];
       r.filas.forEach(function(f){
         var d = r.datos.alumnos[f.estudiante.id] || {};
-        filas.push([f.estudiante.nombre, f.asist, f.faltas, d.examen || "", d.partic || "", d.extra || "", d.trab || "", f.total, f.excedeFaltas ? "Reprobado por faltas" : ""]);
+        filas.push([f.estudiante.nombre, f.asist, f.faltas, fmtValor1(d.examen), fmtValor1(d.partic), fmtValor1(d.extra), fmtValor1(d.trab), fmt1(f.total), f.excedeFaltas ? "Reprobado por faltas" : ""]);
       });
       copiarPortapapeles(filas.map(function(fila){ return fila.join("\t"); }).join("\n"));
     });

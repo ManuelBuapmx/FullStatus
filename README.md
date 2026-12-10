@@ -73,7 +73,9 @@ Pestaña **Calificaciones** (`renderCalificaciones`, `calcularCalificaciones`, `
 - **Asistencias (automático):** `totalAsistencias` sobre las fechas de la unidad (justificadas cuentan; 3 retardos = 1 falta + 2 asistencias): `asistencias / días de la unidad` × 1 pto.
 - **Modo de captura por columna** (Exámen, Partic., Trabajos): *Porcentaje* (0-100), *Calificación* (0-10) o *Escala*. En escala se escribe el máximo o se deja vacío (automático = valor más alto capturado; en participación, con tope de 10). Por defecto: Exámen en calificación, Partic. y Trabajos en escala automática. Extra y Asistencias no tienen modo.
 - **Resumen del periodo (cuadro aparte):** asistencias (días de clase), participaciones y trabajos en clase del periodo (el máximo de la escala efectiva, o el valor más alto capturado si la columna no está en escala).
-- **PDF:** botón "Generar PDF" (horizontal, encabezados de color con el puntaje entre paréntesis, ponderaciones 60/20/20, resumen del periodo y tabla). En Electron lo genera el proceso principal (`ipcMain` `fullstatus:generar-pdf` en `electron-main.cjs`, expuesto por `preload.cjs` como `window.fullstatusPDF.generar`): ventana oculta sin JavaScript → `printToPDF` → "Guardar como". Fuera de Electron usa el cuadro de impresión como respaldo.
+- **Un decimal (9/dic/2026):** los totales, la columna previa de Remedial/Extraordinarios, el PDF y «Copiar para pegar en Excel» muestran UN decimal (`fmt1`, `fmtValor1`); el examen automático se captura con un decimal. El cálculo interno no cambia.
+- **PDF para capturar (9/dic/2026):** botón «PDF para capturar» (`htmlReporteCaptura`, hoja carta vertical): No., nombre y calificación total redondeada a entero con la regla del profesor (`califParaCapturar`): sobre el total con un decimal, **menos de 7 se redondea hacia abajo; a partir de 7, .5 o más sube** (6.9 → 6 · 7.4 → 7 · 7.5 → 8). En rojo quien queda abajo del mínimo aprobatorio o reprobado por faltas.
+- **PDF:** botón «PDF desglosado» (antes «Generar PDF»; horizontal, encabezados de color con el puntaje entre paréntesis, ponderaciones 60/20/20, resumen del periodo y tabla, con un decimal). En Electron lo genera el proceso principal (`ipcMain` `fullstatus:generar-pdf` en `electron-main.cjs`, expuesto por `preload.cjs` como `window.fullstatusPDF.generar`): ventana oculta sin JavaScript → `printToPDF` → "Guardar como". En el APK de Admin, `imprimirReporte` usa el complemento nativo `Impresion` (Capacitor, `ImpresionPlugin.java` generado por el workflow del repo `FullStatus-Admin-Android`): abre la impresión de Android, donde se elige «Guardar como PDF». En cualquier otro navegador usa el cuadro de impresión como respaldo.
 - Lo capturado se guarda al escribir en `listaAsistenciaCalificaciones_v1`; no marca "cambios pendientes" ni se escribe en el Excel institucional. "Copiar para pegar en Excel" copia la tabla.
 
 ## Exámenes
@@ -145,6 +147,14 @@ powershell -ExecutionPolicy Bypass -File .\actualizar.ps1 -Probar
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-09 22:25 (México) — Calificaciones con un decimal y PDF «para capturar» (Windows + APK)
+
+- **Un decimal** en la tabla de Calificaciones, Remedial/Extraordinarios, PDF y «Copiar para pegar en Excel» (`redondear1`, `fmt1`, `fmtValor1`). `aplicarExamenesAuto` guarda el examen automático con un decimal (antes dos); los valores automáticos ya guardados se actualizan solos al abrir la unidad (cambio de centésimas en el total).
+- **Dos botones de PDF:** «PDF desglosado» (el de siempre, con un decimal) y «PDF para capturar» (`htmlReporteCaptura`: nombres y total redondeado con `califParaCapturar`). Regla indicada por el profesor: menos de 7 hacia abajo; a partir de 7, .5 sube. Se aplica sobre el total ya mostrado con un decimal (lo que se ve en la tabla), así 7.45 se muestra 7.5 y se captura 8.
+- **Supuesto (sin respuesta del profesor):** a un alumno reprobado se le escribe su número redondeado con la misma regla, en rojo; quien excede faltas lleva además la leyenda «Reprobado por faltas».
+- **Impresión en cualquier plataforma** (`imprimirReporte`): Electron (guardar como), APK de Admin (complemento `Impresion`) o cuadro de impresión.
+- Probado en Chrome con la app completa: totales 8.7 / 6.2 / 7.7 / 6.9 / 10.0 y su captura 9 / 6 / 8 / 6 / 10; vista de ambos PDF revisada.
 
 ### 2026-12-09 22:15 (México) — Supabase: un examen presentado se sigue viendo aunque se desactive
 
