@@ -148,6 +148,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-10 00:25 (México) — Remedial: entra a la lista quien ya presentó el remedial aunque no tenga ordinario capturado
+
+- `listasEtapasCalif`: antes solo entraba a la lista de Remedial quien tenía examen ordinario capturado (o total oficial ●). Rojas Durán (10A, Inglés IX U2) presentó el remedial (39/40) pero su celda de examen ordinario está vacía y no aparecía; lo mismo Sandoval Mendoza. Ahora también entra quien ya tiene calificación de Remedial.
+- `renderCalificaciones`: para los reprobados SIN ordinario capturado se trae su resultado del Remedial en línea (`aplicarExamenesAuto(g, unidad, "remedial", sinOrdinario)`); a quien no presentó nada no se le agrega, así no se llena la lista con unidades que no se han capturado.
+- Las calificaciones de etapa traídas de Supabase (`obtener_etapas_publicadas`) se guardan con un decimal.
+- Probado en Chrome con la app completa: Rojas (sin ordinario, remedial publicado 9.75) aparece; un alumno sin ordinario ni remedial no.
+
 ### 2026-12-09 22:25 (México) — Calificaciones con un decimal y PDF «para capturar» (Windows + APK)
 
 - **Un decimal** en la tabla de Calificaciones, Remedial/Extraordinarios, PDF y «Copiar para pegar en Excel» (`redondear1`, `fmt1`, `fmtValor1`). `aplicarExamenesAuto` guarda el examen automático con un decimal (antes dos); los valores automáticos ya guardados se actualizan solos al abrir la unidad (cambio de centésimas en el total).

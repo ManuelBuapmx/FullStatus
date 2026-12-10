@@ -2785,11 +2785,11 @@
           if(!datosE.etapas[etapaId]) datosE.etapas[etapaId] = {};
           var actualE = datosE.etapas[etapaId][est.id];
           if(actualE != null && String(actualE).trim() !== "") return;
-          datosE.etapas[etapaId][est.id] = String(Number(o.total));
+          datosE.etapas[etapaId][est.id] = o._pub ? String(redondear1(o.total)) : String(Number(o.total));   // publicadas: un decimal
           if(o._pub){
             if(!datosE.autoEtapa) datosE.autoEtapa = {};
             if(!datosE.autoEtapa[etapaId]) datosE.autoEtapa[etapaId] = {};
-            datosE.autoEtapa[etapaId][est.id] = String(Number(o.total));
+            datosE.autoEtapa[etapaId][est.id] = String(redondear1(o.total));
           }
           cambioCalif = true;
         });
@@ -3412,7 +3412,9 @@
       var d = r.datos.alumnos[f.estudiante.id] || {};
       // CAMBIO (20/nov/2026): una calificación OFICIAL de la escuela (●) cuenta como ordinario ya cerrado aunque no haya examen
       // capturado en la app; antes esos alumnos reprobados (p. ej. con 6) nunca entraban a la lista de Remedial.
-      var ordinarioCerrado = f.oficial || !(d.examen == null || String(d.examen).trim() === "");
+      // CAMBIO (10/dic/2026): quien ya tiene calificación de Remedial (examen en línea o publicada en Supabase) también entra a la
+      // lista aunque su examen ordinario esté vacío; antes no aparecía (caso Rojas Durán, 10A Inglés IX U2: remedial 39/40).
+      var ordinarioCerrado = f.oficial || !(d.examen == null || String(d.examen).trim() === "") || calificacionEtapa(r.datos, "remedial", f.estudiante.id) != null;
       return ordinarioCerrado && (f.total < min || f.excedeFaltas);
     }).map(function(f){ return {est: f.estudiante, previa: f.total, porFaltas: !!f.excedeFaltas && f.total >= min}; });
     var listas = {}, disponibles = [];
@@ -3524,6 +3526,21 @@
     asegurarExamenesAuto();
     var autoRes = aplicarExamenesAuto(g, unidad);
     var r = calcularCalificaciones(g, unidad);
+    // (10/dic/2026) Reprobados SIN examen ordinario capturado: si presentaron el Remedial en línea, se trae su calificación
+    // para que entren a la lista de Remedial. A quien no tiene resultado no se le agrega nada (no se llena la lista con
+    // unidades que simplemente no se han capturado).
+    var sinOrdinario = {}, haySinOrdinario = false;
+    r.filas.forEach(function(f){
+      var d0 = r.datos.alumnos[f.estudiante.id] || {};
+      if(!f.oficial && (d0.examen == null || String(d0.examen).trim() === "") && (f.total < CALIF_MINIMA[r.modeloId] || f.excedeFaltas)){
+        sinOrdinario[f.estudiante.id] = true; haySinOrdinario = true;
+      }
+    });
+    if(haySinOrdinario){
+      var antes = JSON.stringify((r.datos.etapas && r.datos.etapas.remedial) || {});
+      aplicarExamenesAuto(g, unidad, "remedial", sinOrdinario);
+      if(JSON.stringify((califBucket(g.id, unidad.id).etapas || {}).remedial || {}) !== antes) r = calcularCalificaciones(g, unidad);
+    }
     var et = listasEtapasCalif(r);
     if(calEtapa !== "ordinario" && et.disponibles.indexOf(calEtapa) < 0) calEtapa = "ordinario";
     // La lista de la etapa visible se rellena sola con el examen en línea de esa misma etapa (remedial, extraordinarios).
