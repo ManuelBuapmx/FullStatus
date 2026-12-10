@@ -146,6 +146,10 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-09 22:15 (México) — Supabase: un examen presentado se sigue viendo aunque se desactive
+
+- `_mis_examenes_impl` (lista de exámenes de FullStatus Student) solo mostraba exámenes **activos**: al desactivar un examen, los alumnos que ya lo habían presentado dejaban de ver su botón y su calificación (caso Carreón Machorro, Remedial U3 de Inglés VI, 39/40). Ahora un examen con resultado del alumno siempre aparece como presentado; uno desactivado y sin presentar sigue oculto. Con varias versiones, gana la asignada y, entre las presentadas, la más reciente. Se recuperaron 101 resultados de Inglés VI que estaban ocultos (Unidad 2, Unidad 3 A/B y Remediales). Verificado: las 156 listas de alumnos activos se generan sin error y ningún resultado queda sin mostrar.
+
 ### 2026-12-09 22:30 (México) — Admin: vista En vivo, cambio de versión, alumnos fuera de la lista y etapas publicadas (Windows + APK)
 
 - **Regla nueva:** toda mejora de Admin va en Windows y en el APK de Admin. Se creó la compilación del APK en `ManuelBuapmx/FullStatus-Admin-Android` a partir de este mismo código (ver «Plataformas y arquitectura»).
