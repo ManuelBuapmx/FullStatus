@@ -376,8 +376,33 @@
     });
     return cambio;
   }
+  // PRISMAL MESH (9/dic/2026): alumnos que ya existen en Supabase (alumnos + calificaciones) pero faltaban en
+  // el roster local. Se agregan UNA sola vez por grupo (queda registrado en estado.altasHechas): si después se
+  // borran a mano, no se vuelven a agregar. Se agregan al final, como en el botón «Agregar».
+  var ALTAS_ROSTER = [
+    {grupo: "10A", nombre: "SANDOVAL MENDOZA JESUS", clave: "10A|SANDOVAL MENDOZA JESUS|2026-12-09"}
+  ];
+  function agregarAltasRoster(estado){
+    var cambio = false;
+    if(!estado.altasHechas || typeof estado.altasHechas !== "object") estado.altasHechas = {};
+    function plano(t){ return String(t == null ? "" : t).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim(); }
+    ALTAS_ROSTER.forEach(function(a){
+      (estado.grupos || []).forEach(function(g){
+        if(plano(g.grupoBase || g.nombre) !== a.grupo) return;
+        var k = a.clave + "|" + g.id;
+        if(estado.altasHechas[k]) return;
+        if(!Array.isArray(g.estudiantes)) g.estudiantes = [];
+        var yaEsta = g.estudiantes.some(function(e){ return plano(e.nombre) === a.nombre; });
+        if(!yaEsta) g.estudiantes.push({id: uid(), nombre: a.nombre});
+        estado.altasHechas[k] = true;
+        cambio = true;
+      });
+    });
+    return cambio;
+  }
   var state = loadState();
   var _cambioNombres = corregirNombres7A(state);
+  if(agregarAltasRoster(state)) _cambioNombres = true;
   if(definirUnidades10B(state)) _cambioNombres = true;
   if(ponerNombresEnMayusculas(state)) _cambioNombres = true;
   if(_cambioNombres) saveState();
