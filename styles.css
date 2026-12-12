@@ -356,3 +356,23 @@ button.btn.exa-mini{padding:6px 12px;min-height:34px;font-size:.82rem;}
   .exa-tab{flex:1;}
 }
 .exa-ctx a{display:block;margin-top:4px;word-break:break-all;}
+
+/* PRISMAL MESH (12/dic/2026): CICLO ESCOLAR (pestaña Grupos: «Ciclo escolar», avisos de ciclo cerrado y «Cambiar Excel»). */
+.ciclo-aviso,.ciclo-ok,.ciclo-error{border-radius:var(--radius);padding:10px 12px;margin:8px 0;font-size:.9rem;line-height:1.45;}
+.ciclo-aviso{background:#fef3c7;border:1px solid #fde68a;color:#78350f;}
+.ciclo-ok{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;}
+.ciclo-error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;}
+.ciclo-lista{margin:6px 0 0;padding-left:20px;font-size:.88rem;line-height:1.5;}
+.ciclo-lista li{margin-bottom:3px;}
+.ciclo-paso{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);}
+.ciclo-paso h3{font-size:.95rem;margin:0 0 8px;font-weight:700;}
+.ciclo-conteos{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 16px;font-size:.88rem;margin:4px 0 8px;}
+.ciclo-check{display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:600;cursor:pointer;}
+.ciclo-excel{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;}
+.ciclo-excel code{font-size:.8rem;}
+.ciclo-item{padding:10px 0;border-bottom:1px solid var(--line);}
+.ciclo-item:last-child{border-bottom:none;}
+.ciclo-drive{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;}
+.ciclo-drive .helptext{margin-top:0;}
+.card.ciclo-hecho{border-color:#a7f3d0;background:#f0fdf4;}
+.card.ciclo-pendiente{border-color:#fde68a;background:#fffbeb;}

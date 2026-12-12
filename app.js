@@ -11,6 +11,11 @@
   var ESCUELA_SESION_KEY = "fullstatusEscuelaSesion_v1";
   var SHEET_ID_ESCUELA_ORIGINAL = "1MyLylWU_26VzjMI8t3JZzDiDkcvsiYTi";
   var CACHE_DB_NOMBRE = "integratorium_cache_v1";
+  // PRISMAL MESH (12/dic/2026): CICLO ESCOLAR. Marca de ESTE equipo con el último ciclo cerrado (o limpiado aquí):
+  // {id, nombre, cerradoEn, excels:[ids de Drive de ese ciclo]}. Ver la sección «CICLO ESCOLAR».
+  var CICLO_KEY = "fullstatusCiclo_v1";
+  function leerCicloLocal(){ try{ var c = JSON.parse(localStorage.getItem(CICLO_KEY) || "null"); return c && c.id ? c : null; }catch(e){ return null; } }
+  function guardarCicloLocal(c){ try{ localStorage.setItem(CICLO_KEY, JSON.stringify(c)); }catch(e){} }
 
   function guardarEscuelas(lista){ localStorage.setItem(ESCUELAS_KEY, JSON.stringify(lista)); }
   function cargarEscuelas(){
@@ -229,6 +234,7 @@
     });
   }
   function saveState(markPending){
+    if(cicloLimpiando) return;   // cierre de ciclo: la memoria tiene los grupos viejos y la página está por recargarse
     var datos = JSON.stringify(state);
     function escribir(){
       localStorage.setItem(STORAGE_KEY, datos);
@@ -401,9 +407,15 @@
     return cambio;
   }
   var state = loadState();
-  var _cambioNombres = corregirNombres7A(state);
-  if(agregarAltasRoster(state)) _cambioNombres = true;
-  if(definirUnidades10B(state)) _cambioNombres = true;
+  // PRISMAL MESH (12/dic/2026): los tres arreglos puntuales de arriba (nombres del 7A y HELLO, SANDOVAL en el 10A, unidades
+  // del 10B) son del ciclo Septiembre–Diciembre 2026. En cuanto este equipo cierra (o limpia) un ciclo ya no se aplican:
+  // si no, se meterían en los grupos nuevos que se llamen igual (7A, 10A, 10B).
+  var _cambioNombres = false;
+  if(!leerCicloLocal()){
+    if(corregirNombres7A(state)) _cambioNombres = true;
+    if(agregarAltasRoster(state)) _cambioNombres = true;
+    if(definirUnidades10B(state)) _cambioNombres = true;
+  }
   if(ponerNombresEnMayusculas(state)) _cambioNombres = true;
   if(_cambioNombres) saveState();
   var currentTab = "pasar";
@@ -537,12 +549,17 @@
     });
   }
   // prompt() no existe en Electron, por eso se usa un cuadro propio.
-  function pedirTexto(mensaje, alAceptar){
+  // CORRECCIÓN (12/dic/2026): faltaba el parámetro "opciones" (desde el 3/dic el cuadro tronaba con ReferenceError, así que
+  // «justificar una falta» y «Renombrar» escuela no hacían nada). opciones.valor = texto inicial del cuadro.
+  function pedirTexto(mensaje, alAceptar, opciones){
+    opciones = opciones || {};
     var fondo = document.createElement("div");
     fondo.className = "modal-fondo";
     fondo.innerHTML = '<div class="modal-caja" role="dialog" aria-modal="true"><p>'+esc(mensaje)+'</p><input type="text" id="modalTexto" maxlength="200"><div class="row" style="justify-content:flex-end;margin-top:14px;"><button class="btn secondary" id="modalCancelar">'+esc(opciones.textoCancelar || "Cancelar")+'</button><button class="btn" id="modalAceptar">'+esc(opciones.textoAceptar || "Aceptar")+'</button></div></div>';
     document.body.appendChild(fondo);
     var input = fondo.querySelector("#modalTexto");
+    if(opciones.valor) input.value = opciones.valor;
+    if(opciones.placeholder) input.placeholder = opciones.placeholder;
     function cerrar(){ document.body.removeChild(fondo); }
     function aceptar(){ var valor = input.value; cerrar(); alAceptar(valor); }
     fondo.querySelector("#modalAceptar").addEventListener("click", aceptar);
@@ -626,6 +643,7 @@
   function renderGrupos(){
     var html = "";
 
+    html += htmlAvisosCiclo();   // ciclo recién cerrado / este equipo tiene grupos de un ciclo ya cerrado
     html += '<div class="card">';
     html += "<h2>Grupos institucionales</h2>";
     html += '<p class="helptext" style="margin-top:0;">El archivo se carga una vez y queda disponible en este dispositivo. Sin conexión, tus cambios se guardan localmente y se sincronizan al volver internet.</p>';
@@ -635,6 +653,7 @@
     if(state.grupos.length){
       html += '<div style="margin-top:10px;">' + botonActualizarDrive() + '</div>';
     }
+    html += htmlExcelEscuela();
     html += "</div>";
 
     html += '<div class="card">';
@@ -730,6 +749,7 @@
       html += '<button class="btn secondary" id="btnAgregarVarios">Agregar todos</button>';
       html += "</div>";
     }
+    html += htmlCicloEscolar();
     return html;
   }
 
@@ -2625,6 +2645,7 @@
     }catch(e){ return {}; }
   }
   function guardarCalificaciones(){
+    if(cicloLimpiando) return;
     try{ localStorage.setItem(CALIF_KEY, JSON.stringify(califDatos)); }
     catch(e){ showToast("No se pudieron guardar las calificaciones en este equipo."); }
   }
@@ -3799,9 +3820,560 @@
   }
 
   // =========================================================
+  // CICLO ESCOLAR (PRISMAL MESH, 12/dic/2026)
+  // Pestaña Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…». Se aprieta UNA vez, cuando termina el último
+  // extraordinario y antes de cargar los grupos nuevos:
+  //  1. Revisión previa (Supabase, ciclo_resumen / ciclo_pendientes): nadie contestando un examen (bloquea), exámenes
+  //     abiertos o programados (bloquean salvo «Desactivarlos al cerrar»), remediales/extraordinarios pendientes (aviso).
+  //  2. cerrar_ciclo: guarda todo el ciclo en el historial de Supabase (esquema historico) junto con una copia de los
+  //     datos locales de ESTE equipo, vacía lo del ciclo, deja los exámenes como banco (inactivos) y deja inactivos a los
+  //     alumnos hasta que aparezcan en un grupo del ciclo nuevo (conservan matrícula y contraseña).
+  //  3. Limpia ESTE equipo (todas sus escuelas): grupos, asistencias, calificaciones y la copia local del Excel. El Excel
+  //     de Drive no se toca. Opcional: el enlace del Excel del ciclo nuevo («Cambiar Excel» también está en Grupos).
+  //  4. Otro equipo (Windows / APK) que todavía tenga los grupos viejos lo detecta al abrir (ultimo_ciclo_cerrado, pública)
+  //     y ofrece «Guardar copia y limpiar este equipo». Mientras tanto Supabase ya no acepta publicaciones de esos grupos.
+  //  5. «Ciclos anteriores»: lista de ciclos cerrados y «Guardar copia en Drive» (JSON con todo lo guardado).
+  // =========================================================
+  var CICLO_RECIEN_KEY = "fullstatusCicloRecienCerrado_v1";   // sessionStorage: aviso que se muestra después de recargar
+  var cicloLimpiando = false;
+  var cicloRemoto = null;   // {ciclo:{id,nombre,cerrado_en}, grupos:[...], trabajando, error}: este equipo tiene grupos de un ciclo cerrado
+  var cicloUI = nuevoCicloUI();
+  function nuevoCicloUI(){
+    return {abierto:false, cargando:false, resumen:null, pendientes:null, error:"", nombre:"", forzar:false, excel:"",
+            confirmacion:"", cerrando:false, lista:null, listaCargando:false, listaAbierta:false, drive:{}};
+  }
+  // Claves de localStorage que forman los datos de FullStatus en este equipo (sin sesiones ni contraseñas).
+  var CLAVES_RESPALDO = /^(listaAsistencia|fullstatusEscuelas_v1$|fullstatusExamenesBorrador_v1$|fsMatriculasVisible$|fsExamenesSub$)/;
+  var CLAVES_SIN_RESPALDO = /^listaAsistenciaGoogleDriveAuth_v3$/;
+
+  function descripcionEquipo(){
+    var tipo = document.documentElement.classList.contains("is-electron") ? "Windows (escritorio)"
+             : (/Android/i.test(navigator.userAgent) ? "APK Android" : "Navegador");
+    return tipo + " · " + escuelas.map(function(e){ return e.nombre; }).join(", ");
+  }
+  function respaldoLocal(){
+    var claves = {};
+    for(var i = 0; i < localStorage.length; i++){
+      var k = localStorage.key(i);
+      if(k && CLAVES_RESPALDO.test(k) && !CLAVES_SIN_RESPALDO.test(k)) claves[k] = localStorage.getItem(k);
+    }
+    return {formato: "FullStatus equipo v1", creado: new Date().toISOString(), equipo: descripcionEquipo(), claves: claves};
+  }
+  // Estado de cada escuela de este equipo (el de la escuela abierta se toma de memoria: es lo más reciente).
+  function estadosEscuelas(){
+    return escuelas.map(function(e){
+      var clave = "listaAsistenciaData_v2" + sufijoEscuela(e), est = null;
+      if(e.id === escuelaActual.id) est = state;
+      else { try{ est = JSON.parse(localStorage.getItem(clave) || "null"); }catch(err){ est = null; } }
+      return {escuela: e, clave: clave, estado: est && Array.isArray(est.grupos) ? est : null};
+    });
+  }
+  function gruposDelEquipo(){
+    var lista = [];
+    estadosEscuelas().forEach(function(x){
+      if(!x.estado) return;
+      x.estado.grupos.forEach(function(g){
+        lista.push({id: String(g.id), nombre: g.grupoBase || g.nombre, hoja: g.nombre, materia: g.materia || "", escuela: x.escuela.nombre});
+      });
+    });
+    return lista;
+  }
+  // Momento en que se creó un grupo, leído de su id (uid(): Date.now() en base 36 + 6 caracteres al azar). 0 si no se puede.
+  function creadoDelGrupo(id){
+    var s = String(id || "");
+    if(s.length < 8) return 0;
+    var t = parseInt(s.slice(0, -6), 36);
+    return isFinite(t) && t > 1500000000000 && t < 4102444800000 ? t : 0;
+  }
+  // Un grupo es del ciclo cerrado si se creó antes del cierre (o si su id no dice cuándo se creó).
+  function esDelCicloCerrado(g, cerradoEn){
+    var t = creadoDelGrupo(g.id);
+    return !t || t < (Date.parse(cerradoEn) || 0);
+  }
+  function borrarCacheClave(clave){
+    return new Promise(function(resolve){
+      var listo = false;
+      function fin(){ if(!listo){ listo = true; resolve(); } }
+      setTimeout(fin, 4000);
+      try{
+        var req = indexedDB.open(CACHE_DB_NOMBRE, 1);
+        req.onupgradeneeded = function(){ req.result.createObjectStore("archivos"); };
+        req.onsuccess = function(){
+          try{
+            var tx = req.result.transaction("archivos", "readwrite");
+            tx.objectStore("archivos").delete(clave);
+            tx.oncomplete = fin; tx.onerror = fin; tx.onabort = fin;
+          }catch(e){ fin(); }
+        };
+        req.onerror = fin;
+      }catch(e){ fin(); }
+    });
+  }
+  // Quita de ESTE equipo (todas las escuelas) los grupos para los que quitar(grupo) es true, con sus asistencias,
+  // justificantes y calificaciones, y borra la copia local del Excel: si no, al abrir FullStatus los volvería a crear
+  // desde ella (restaurarCacheLocal). El Excel de Drive no se toca. Devuelve cuántos grupos quitó.
+  async function limpiarEquipo(quitar){
+    cicloLimpiando = true;
+    var quitados = {}, n = 0, caches = [];
+    estadosEscuelas().forEach(function(x){
+      if(!x.estado) return;
+      var limpio = JSON.parse(JSON.stringify(x.estado)), sigue = [];
+      limpio.grupos.forEach(function(g){ if(quitar(g)){ quitados[g.id] = true; n++; } else sigue.push(g); });
+      limpio.grupos = sigue;
+      ["asistencias", "justificantes", "fechasVacias"].forEach(function(campo){
+        var obj = limpio[campo] || {};
+        Object.keys(obj).forEach(function(id){ if(quitados[id]) delete obj[id]; });
+        limpio[campo] = obj;
+      });
+      limpio.hojasPorEliminar = [];
+      if(!sigue.some(function(g){ return g.id === limpio.grupoActivoId; })) limpio.grupoActivoId = sigue.length ? sigue[0].id : null;
+      localStorage.setItem(x.clave, JSON.stringify(limpio));
+      var suf = sufijoEscuela(x.escuela);
+      if(!sigue.length){
+        localStorage.removeItem("listaAsistenciaCambiosPendientes_v1" + suf);
+        localStorage.removeItem("listaAsistenciaDriveVersion_v1" + suf);
+      }
+      caches.push(borrarCacheClave("institucional" + suf));
+    });
+    var calif = {};
+    try{ calif = JSON.parse(localStorage.getItem(CALIF_KEY) || "{}") || {}; }catch(e){ calif = {}; }
+    Object.keys(calif).forEach(function(id){ if(quitados[id]) delete calif[id]; });
+    localStorage.setItem(CALIF_KEY, JSON.stringify(calif));
+    await Promise.all(caches);
+    return n;
+  }
+  // Cambia el Excel de Drive de una escuela de este equipo (el del ciclo nuevo). La página se debe recargar después.
+  function cambiarExcelEscuela(idEscuela, idDrive){
+    var e = escuelas.find(function(x){ return x.id === idEscuela; });
+    if(!e) return null;
+    e.driveFileId = idDrive;
+    guardarEscuelas(escuelas);
+    var suf = sufijoEscuela(e);
+    localStorage.removeItem("listaAsistenciaDriveFileId_v1" + suf);
+    localStorage.removeItem("listaAsistenciaDriveVersion_v1" + suf);
+    return borrarCacheClave("institucional" + suf);
+  }
+  // ¿El Excel de la escuela abierta es el de un ciclo que ya se cerró en este equipo?
+  function excelDeCicloCerrado(){
+    var c = leerCicloLocal();
+    return c && Array.isArray(c.excels) && c.excels.indexOf(GOOGLE_SHEET_ID) !== -1 ? c : null;
+  }
+  // Antes de leer grupos del Excel: si es el del ciclo cerrado, se pide confirmación (se mezclarían fechas viejas).
+  function confirmarExcelDelCiclo(seguir){
+    var c = excelDeCicloCerrado();
+    if(!c){ seguir(); return; }
+    confirmar('Este Excel es el del ciclo «' + c.nombre + '», que ya cerraste. Si un grupo nuevo se llama igual que una hoja vieja, se mezclarían sus fechas. Lo normal es cambiarlo antes por el del ciclo nuevo («Cambiar Excel»). ¿Usarlo de todos modos?', seguir, null, {seguro: true});
+  }
+  function sugerirNombreCiclo(){
+    // El ciclo que se cierra es el de las asistencias más recientes de este equipo (si no hay, el de hace dos semanas).
+    var ultima = "";
+    estadosEscuelas().forEach(function(x){
+      if(!x.estado) return;
+      Object.keys(x.estado.asistencias || {}).forEach(function(gid){
+        Object.keys(x.estado.asistencias[gid] || {}).forEach(function(f){ if(/^\d{4}-\d{2}-\d{2}$/.test(f) && f > ultima) ultima = f; });
+      });
+    });
+    var d = ultima ? new Date(ultima + "T12:00:00") : new Date(Date.now() - 14 * 86400000);
+    var m = d.getMonth(), y = d.getFullYear();
+    if(m >= 8) return "Septiembre–Diciembre " + y;
+    if(m >= 4) return "Mayo–Agosto " + y;
+    return "Enero–Abril " + y;
+  }
+  function fechaHoraCorta(iso){
+    var d = new Date(iso);
+    if(isNaN(d)) return "";
+    return d.toLocaleDateString("es-MX", {day: "numeric", month: "short", year: "numeric"}) + ", " +
+           d.toLocaleTimeString("es-MX", {hour: "2-digit", minute: "2-digit"});
+  }
+  function leerCicloRecien(){ try{ return JSON.parse(sessionStorage.getItem(CICLO_RECIEN_KEY) || "null"); }catch(e){ return null; } }
+  function num(n){ return Number(n || 0).toLocaleString("es-MX"); }
+
+  async function cargarResumenCiclo(){
+    var api = window.FullStatusSupabase;
+    cicloUI.cargando = true; cicloUI.error = ""; cicloUI.resumen = null; cicloUI.pendientes = null;
+    render();
+    try{
+      if(!api || !api.rpc) throw new Error("Falta cargar supabase-asistencias.js.");
+      if(!navigator.onLine) throw new Error("Sin conexión: el cierre del ciclo se hace en línea.");
+      var r = await api.rpc("ciclo_resumen", {});
+      if(r && r.sinSesion) cicloUI.error = "sinSesion";
+      else {
+        cicloUI.resumen = r || {};
+        if(!cicloUI.nombre) cicloUI.nombre = sugerirNombreCiclo();
+        cargarPendientesCiclo();
+      }
+    }catch(e){ cicloUI.error = e.message || String(e); }
+    cicloUI.cargando = false;
+    render();
+  }
+  // Tarda unos segundos (revisa la regla de cada examen): se pinta solo su cuadro, sin redibujar lo que se está escribiendo.
+  async function cargarPendientesCiclo(){
+    var api = window.FullStatusSupabase;
+    try{
+      var p = await api.rpc("ciclo_pendientes", {});
+      cicloUI.pendientes = Array.isArray(p) ? p : {error: "sinSesion"};
+    }catch(e){ cicloUI.pendientes = {error: e.message || String(e)}; }
+    var caja = document.getElementById("cicloPendientes");
+    if(caja) caja.innerHTML = htmlPendientesCiclo();
+  }
+  function htmlPendientesCiclo(){
+    var p = cicloUI.pendientes;
+    if(p === null) return '<p class="helptext">Revisando quién tiene un remedial o extraordinario por presentar…</p>';
+    if(!Array.isArray(p)) return '<div class="ciclo-aviso">No se pudo revisar quién tiene remediales o extraordinarios pendientes (' + esc(p.error || "") + '). Puedes cerrar de todos modos.</div>';
+    if(!p.length) return '<div class="ciclo-ok">Nadie tiene un remedial o extraordinario pendiente.</div>';
+    var total = 0, h = "";
+    p.forEach(function(x){
+      var al = Array.isArray(x.alumnos) ? x.alumnos : [];
+      total += al.length;
+      h += '<li><b>' + esc(x.examen) + ':</b> ' + esc(al.join(", ")) + '</li>';
+    });
+    return '<div class="ciclo-aviso"><b>' + total + ' pendiente(s) de remedial o extraordinario.</b> Si cierras ahora ya no podrán presentarlos en la app:<ul class="ciclo-lista">' + h + '</ul></div>';
+  }
+
+  async function ejecutarCierreCiclo(){
+    var api = window.FullStatusSupabase;
+    var nombre = (cicloUI.nombre || "").trim().replace(/\s+/g, " ");
+    if(nombre.length < 3){ showToast("Escribe el nombre del ciclo."); return; }
+    if((cicloUI.confirmacion || "").trim().toUpperCase() !== "CERRAR"){ showToast("Escribe CERRAR para confirmar."); return; }
+    var r = cicloUI.resumen || {};
+    if((r.intentos_abiertos || []).length){ showToast("Hay alumnos contestando un examen: espera a que terminen."); return; }
+    if((r.examenes_abiertos || []).length && !cicloUI.forzar){ showToast("Hay exámenes abiertos: ciérralos o marca «Desactivarlos al cerrar el ciclo»."); return; }
+    var excelNuevo = "";
+    if((cicloUI.excel || "").trim()){
+      excelNuevo = extraerIdDrive(cicloUI.excel);
+      if(!excelNuevo){ showToast("El enlace del Excel nuevo no es válido. Déjalo vacío si todavía no lo tienes."); return; }
+      if(excelNuevo === GOOGLE_SHEET_ID){ showToast("Ese es el Excel del ciclo que vas a cerrar: pega el del ciclo nuevo o deja el campo vacío."); return; }
+    }
+    cicloUI.cerrando = true; cicloUI.error = "";
+    render();
+    try{
+      if(!api || !api.rpc) throw new Error("Falta cargar supabase-asistencias.js.");
+      if(!navigator.onLine) throw new Error("Sin conexión: el cierre del ciclo se hace en línea.");
+      saveState(false); guardarCalificaciones();   // lo último que está en memoria entra a la copia
+      var res = await api.rpc("cerrar_ciclo", {
+        p_nombre: nombre, p_forzar: !!cicloUI.forzar, p_equipo: descripcionEquipo(), p_respaldo: respaldoLocal(),
+        p_grupos: gruposDelEquipo().map(function(g){ return {id: g.id, nombre: g.nombre, materia: g.materia}; })
+      });
+      if(res && res.sinSesion) throw new Error("Inicia sesión en ☁ Alumnos (administrador) para cerrar el ciclo.");
+      if(!res || !res.id) throw new Error("Supabase no confirmó el cierre del ciclo.");
+      // Supabase ya quedó cerrado: desde aquí este equipo se limpia y se recarga pase lo que pase.
+      var excels = escuelas.map(function(e){ return e.driveFileId; }).filter(Boolean);
+      if(excelNuevo) await cambiarExcelEscuela(escuelaActual.id, excelNuevo);
+      await limpiarEquipo(function(){ return true; });
+      guardarCicloLocal({id: res.id, nombre: res.nombre, cerradoEn: res.cerrado_en, excels: excels});
+      try{ sessionStorage.setItem(CICLO_RECIEN_KEY, JSON.stringify({id: res.id, nombre: res.nombre, resumen: res.resumen || {}, excelNuevo: !!excelNuevo})); }catch(e){}
+      location.reload();
+    }catch(e){
+      cicloLimpiando = false;
+      cicloUI.cerrando = false;
+      cicloUI.error = e.message || String(e);
+      render();
+    }
+  }
+
+  // Al abrir: ¿otro equipo ya cerró un ciclo y este todavía tiene sus grupos? (función pública, sin sesión)
+  async function revisarCicloRemoto(){
+    try{
+      if(!navigator.onLine) return;
+      var resp = await fetch(SUPABASE_URL_ESCUELAS + "/rest/v1/rpc/ultimo_ciclo_cerrado", {
+        method: "POST", headers: {apikey: SUPABASE_CLAVE_PUBLICA, "Content-Type": "application/json"}, body: "{}"
+      });
+      if(!resp.ok) return;
+      var c = await resp.json();
+      if(!c || !c.id) return;
+      var local = leerCicloLocal();
+      if(local && Number(local.id) >= Number(c.id)) return;
+      var viejos = gruposDelEquipo().filter(function(g){ return esDelCicloCerrado(g, c.cerrado_en); });
+      if(!viejos.length){
+        // Equipo sin grupos de ese ciclo: solo se anota que ya está al día.
+        guardarCicloLocal({id: c.id, nombre: c.nombre, cerradoEn: c.cerrado_en, excels: local && local.excels ? local.excels : []});
+        return;
+      }
+      cicloRemoto = {ciclo: c, grupos: viejos, trabajando: false, error: ""};
+      showToast("El ciclo «" + c.nombre + "» ya se cerró en otro equipo. Revisa la pestaña Grupos.", 8000);
+      if(currentTab === "grupos") render();
+    }catch(e){ /* sin conexión: se revisa la próxima vez que se abra */ }
+  }
+  async function respaldarYLimpiarEquipo(){
+    var api = window.FullStatusSupabase, c = cicloRemoto && cicloRemoto.ciclo;
+    if(!c) return;
+    if(!api || !api.rpc){ showToast("Falta cargar supabase-asistencias.js."); return; }
+    if(!navigator.onLine){ showToast("Sin conexión: la copia se guarda en línea."); return; }
+    cicloRemoto.trabajando = true; cicloRemoto.error = "";
+    render();
+    try{
+      saveState(false); guardarCalificaciones();
+      var r = await api.rpc("respaldar_equipo", {p_ciclo_id: c.id, p_equipo: descripcionEquipo(), p_datos: respaldoLocal()});
+      if(r && r.sinSesion) throw new Error("sinSesion");
+      var excels = escuelas.map(function(e){ return e.driveFileId; }).filter(Boolean);
+      var n = await limpiarEquipo(function(g){ return esDelCicloCerrado(g, c.cerrado_en); });
+      guardarCicloLocal({id: c.id, nombre: c.nombre, cerradoEn: c.cerrado_en, excels: excels});
+      try{ sessionStorage.setItem(CICLO_RECIEN_KEY, JSON.stringify({id: c.id, nombre: c.nombre, equipo: true, grupos: n})); }catch(e){}
+      location.reload();
+    }catch(e){
+      cicloLimpiando = false;
+      cicloRemoto.trabajando = false;
+      cicloRemoto.error = e.message === "sinSesion" ? "sinSesion" : (e.message || String(e));
+      render();
+    }
+  }
+
+  async function cargarListaCiclos(){
+    var api = window.FullStatusSupabase;
+    cicloUI.listaCargando = true;
+    render();
+    try{
+      if(!api || !api.rpc) throw new Error("Falta cargar supabase-asistencias.js.");
+      var l = await api.rpc("ciclos_cerrados", {});
+      cicloUI.lista = l && l.sinSesion ? "sinSesion" : (Array.isArray(l) ? l : []);
+    }catch(e){ cicloUI.lista = {error: e.message || String(e)}; }
+    cicloUI.listaCargando = false;
+    render();
+  }
+  // Copia del ciclo en Drive: un JSON con todo lo guardado (descargar_ciclo), junto al Excel de la escuela si se puede.
+  async function guardarCicloEnDrive(id, nombre){
+    var api = window.FullStatusSupabase;
+    cicloUI.drive[id] = {estado: "preparando"};
+    render();
+    var texto;
+    try{
+      if(!api || !api.rpc) throw new Error("Falta cargar supabase-asistencias.js.");
+      var datos = await api.rpc("descargar_ciclo", {p_ciclo_id: id});
+      if(datos && datos.sinSesion) throw new Error("Inicia sesión en ☁ Alumnos (administrador).");
+      texto = JSON.stringify(datos);
+    }catch(e){ cicloUI.drive[id] = {estado: "error", msg: e.message || String(e)}; render(); return; }
+    cicloUI.drive[id] = {estado: "google"};
+    render();
+    iniciarGoogleDrive(function(token){
+      cicloUI.drive[id] = {estado: "subiendo"};
+      render();
+      subirJsonDrive(token, "FullStatus respaldo ciclo " + nombre + ".json", texto).then(function(arch){
+        cicloUI.drive[id] = {estado: "ok", link: arch.webViewLink || ""};
+        render();
+        showToast("Copia del ciclo guardada en Drive.");
+      }).catch(function(err){
+        cicloUI.drive[id] = {estado: "error", msg: err.message || String(err)};
+        render();
+      });
+    });
+  }
+  async function subirJsonDrive(token, nombreArchivo, texto){
+    var padre = null;
+    try{
+      var info = await fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(GOOGLE_SHEET_ID) + "?fields=parents", {headers: {Authorization: "Bearer " + token}});
+      if(info.ok){ var j = await info.json(); if(j && j.parents && j.parents[0]) padre = j.parents[0]; }
+    }catch(e){ /* sin carpeta: va a la raíz de Drive */ }
+    var meta = {name: nombreArchivo, mimeType: "application/json"};
+    if(padre) meta.parents = [padre];
+    var limite = "fullstatus" + Date.now();
+    var cuerpo = new Blob(["--" + limite + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) +
+                           "\r\n--" + limite + "\r\nContent-Type: application/json\r\n\r\n" + texto + "\r\n--" + limite + "--"]);
+    var resp;
+    if(cuerpo.size < 4800000){
+      // Hasta ~5 MB: una sola petición.
+      resp = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", {
+        method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "multipart/related; boundary=" + limite}, body: cuerpo
+      });
+    } else {
+      // Más grande: sesión de subida reanudable.
+      var ini = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink", {
+        method: "POST",
+        headers: {Authorization: "Bearer " + token, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/json"},
+        body: JSON.stringify(meta)
+      });
+      var url = ini.ok ? ini.headers.get("Location") : null;
+      if(!url) throw new Error("Drive no aceptó la subida (HTTP " + ini.status + ").");
+      resp = await fetch(url, {method: "PUT", headers: {"Content-Type": "application/json"}, body: new Blob([texto], {type: "application/json"})});
+    }
+    if(!resp.ok) throw new Error("No se pudo subir la copia a Drive (HTTP " + resp.status + ").");
+    return await resp.json();
+  }
+
+  // ---------- Dibujo ----------
+  function htmlExcelEscuela(){
+    var h = '<div class="ciclo-excel"><span class="helptext" style="margin:0;">Excel de esta escuela: <code>…' + esc(String(GOOGLE_SHEET_ID || "").slice(-8)) + '</code></span>';
+    h += '<button class="link-sutil" id="btnCambiarExcel">Cambiar Excel</button></div>';
+    var c = excelDeCicloCerrado();
+    if(c){
+      h += '<div class="ciclo-aviso">Este Excel es el del ciclo <b>' + esc(c.nombre) + '</b>, que ya cerraste. Cámbialo por el del ciclo nuevo (<b>Cambiar Excel</b>) antes de cargar los grupos: si un grupo nuevo se llama igual que una hoja vieja, se mezclarían sus fechas.</div>';
+    }
+    return h;
+  }
+  function htmlAvisosCiclo(){
+    var h = "", rec = leerCicloRecien();
+    if(rec){
+      h += '<div class="card ciclo-hecho">';
+      if(rec.equipo){
+        h += '<h2>Este equipo ya quedó limpio</h2>';
+        h += '<p>Se guardó en Supabase una copia de sus ' + num(rec.grupos) + ' grupo(s) del ciclo <b>' + esc(rec.nombre) + '</b> y se quitaron de aquí. Ya puedes cargar los grupos del ciclo nuevo.</p>';
+      } else {
+        var s = rec.resumen || {}, a = s.archivado || {};
+        h += '<div class="eyebrow">Ciclo escolar</div><h2>Ciclo «' + esc(rec.nombre) + '» cerrado</h2>';
+        h += '<ul class="ciclo-lista">';
+        h += '<li><b>Guardado en el historial de Supabase:</b> ' + num(a.asistencias) + ' asistencias, ' + num(a.calificaciones_unidad) + ' calificaciones por unidad, ' +
+             num(a.calificaciones_etapa) + ' de remedial y extraordinarios, ' + num(a.resultados) + ' resultados de examen y la copia de los datos de este equipo.</li>';
+        h += '<li><b>Exámenes:</b> ' + num(a.materias) + ' quedaron como banco, desactivados, con sus ' + num(a.preguntas) + ' preguntas.</li>';
+        h += '<li><b>Alumnos:</b> ' + num(s.alumnos_desactivados) + ' quedaron inactivos (conservan matrícula y contraseña). Cada uno vuelve a quedar activo solo, en cuanto publiques asistencias de un grupo nuevo donde aparezca.</li>';
+        if(s.respaldos_borrados && s.respaldos_borrados.length) h += '<li><b>Respaldos viejos:</b> ' + s.respaldos_borrados.length + ' tabla(s) pasaron al historial y se borraron.</li>';
+        h += '</ul>';
+        h += '<p class="helptext"><b>Sigue:</b> ' + (rec.excelNuevo ? 'el Excel del ciclo nuevo ya quedó puesto: usa «Cargar archivo institucional desde Drive».' : 'cambia el Excel de esta escuela por el del ciclo nuevo (<b>Cambiar Excel</b>, abajo) y luego «Cargar archivo institucional desde Drive».') +
+             ' En tus otros equipos (Windows o APK), FullStatus te pedirá limpiarlos al abrir.</p>';
+        h += htmlBotonDrive(rec.id, rec.nombre);
+      }
+      h += '<div style="margin-top:10px;"><button class="btn secondary" id="btnCicloRecienOk">Entendido</button></div></div>';
+    }
+    if(cicloRemoto){
+      var c = cicloRemoto.ciclo;
+      h += '<div class="card ciclo-pendiente"><div class="eyebrow">Ciclo escolar</div><h2>El ciclo «' + esc(c.nombre) + '» ya se cerró</h2>';
+      h += '<p>Se cerró el ' + esc(fechaHoraCorta(c.cerrado_en)) + ' desde otro equipo, pero este todavía tiene ' + cicloRemoto.grupos.length + ' grupo(s) de ese ciclo: ' +
+           esc(cicloRemoto.grupos.map(function(g){ return g.hoja; }).join(", ")) + '. Supabase ya no acepta sus asistencias ni calificaciones.</p>';
+      h += '<p class="helptext">Se guarda una copia de los datos de este equipo en el historial de ese ciclo y luego se quitan aquí. El Excel de Drive no se toca.</p>';
+      if(cicloRemoto.error === "sinSesion") h += '<div class="ciclo-aviso">Inicia sesión en ☁ Alumnos (administrador) para guardar la copia antes de limpiar. <button class="link-sutil" id="btnCicloSesion">Iniciar sesión</button></div>';
+      else if(cicloRemoto.error) h += '<div class="ciclo-error">' + esc(cicloRemoto.error) + '</div>';
+      h += '<button class="btn" id="btnCicloLimpiarEquipo"' + (cicloRemoto.trabajando ? ' disabled' : '') + '>' + (cicloRemoto.trabajando ? 'Guardando copia y limpiando…' : 'Guardar copia y limpiar este equipo') + '</button></div>';
+    }
+    return h;
+  }
+  function htmlBotonDrive(id, nombre){
+    var d = cicloUI.drive[id] || {}, h = '<div class="ciclo-drive">';
+    var ocupado = d.estado === "preparando" || d.estado === "subiendo";
+    h += '<button class="btn secondary" data-ciclo-drive="' + esc(String(id)) + '" data-ciclo-nombre="' + esc(nombre) + '"' + (ocupado ? ' disabled' : '') + '>' +
+         (d.estado === "ok" ? 'Guardar otra copia en Drive' : 'Guardar copia en Drive') + '</button>';
+    if(d.estado === "preparando") h += '<span class="helptext"> Preparando la copia…</span>';
+    else if(d.estado === "google") h += '<span class="helptext"> Autoriza a Google en la ventana que se abrió (si no aparece, vuelve a apretar el botón).</span>';
+    else if(d.estado === "subiendo") h += '<span class="helptext"> Subiendo a Drive…</span>';
+    else if(d.estado === "ok") h += '<span class="helptext"> Listo: quedó en Drive, en la carpeta del Excel de la escuela.</span>';
+    else if(d.estado === "error") h += '<span class="helptext" style="color:#b91c1c;"> ' + esc(d.msg || "No se pudo guardar en Drive.") + '</span>';
+    return h + '</div>';
+  }
+  function htmlCicloEscolar(){
+    var h = '<div class="card" id="cardCiclo"><h2>Ciclo escolar</h2>';
+    var c = leerCicloLocal();
+    h += '<p class="helptext" style="margin-top:0;">Cuando termine el último extraordinario, cierra el ciclo: todo queda guardado en el historial y FullStatus queda listo para el ciclo nuevo. Hazlo <b>antes</b> de cargar los grupos nuevos.</p>';
+    if(c) h += '<p class="helptext">Último ciclo cerrado: <b>' + esc(c.nombre) + '</b> (' + esc(fechaHoraCorta(c.cerradoEn)) + ').</p>';
+    if(!cicloUI.abierto){
+      h += '<div class="row"><button class="btn danger" id="btnCicloAbrir">Cerrar ciclo escolar…</button>';
+      h += '<button class="btn secondary" id="btnCicloLista">' + (cicloUI.listaAbierta ? 'Ocultar ciclos anteriores' : 'Ciclos anteriores') + '</button></div>';
+    } else {
+      h += htmlPanelCierre();
+    }
+    if(cicloUI.listaAbierta) h += htmlListaCiclos();
+    return h + '</div>';
+  }
+  function htmlListaCiclos(){
+    var l = cicloUI.lista, h = '<div class="ciclo-paso"><h3>Ciclos anteriores</h3>';
+    if(cicloUI.listaCargando || l === null) return h + '<p class="helptext">Cargando…</p></div>';
+    if(l === "sinSesion") return h + '<p class="helptext">Inicia sesión en ☁ Alumnos (administrador) para verlos.</p></div>';
+    if(!Array.isArray(l)) return h + '<div class="ciclo-error">' + esc(l.error || "No se pudo cargar la lista.") + '</div></div>';
+    if(!l.length) return h + '<p class="empty" style="padding:6px 0;">Todavía no se ha cerrado ningún ciclo.</p></div>';
+    l.forEach(function(x){
+      var a = (x.resumen && x.resumen.archivado) || {};
+      h += '<div class="ciclo-item"><b>' + esc(x.nombre) + '</b> <span class="helptext">cerrado el ' + esc(fechaHoraCorta(x.cerrado_en)) + '</span>';
+      h += '<div class="helptext" style="margin-top:2px;">' + num(a.asistencias) + ' asistencias · ' + num(a.calificaciones_unidad) + ' calificaciones · ' + num(a.resultados) +
+           ' resultados de examen · ' + num(a.alumnos) + ' alumnos · copia de ' + num(x.equipos) + ' equipo(s)</div>';
+      h += htmlBotonDrive(x.id, x.nombre) + '</div>';
+    });
+    return h + '</div>';
+  }
+  function htmlPanelCierre(){
+    var h = '<div class="ciclo-panel">';
+    if(cicloUI.cargando) return h + '<p class="helptext">Revisando Supabase…</p></div>';
+    if(cicloUI.error === "sinSesion"){
+      return h + '<div class="ciclo-aviso">Inicia sesión en ☁ Alumnos (administrador) para cerrar el ciclo. <button class="link-sutil" id="btnCicloSesion">Iniciar sesión</button></div>' +
+             '<div class="row"><button class="btn secondary" id="btnCicloRevisar">Volver a revisar</button><button class="btn secondary" id="btnCicloCancelar">Cancelar</button></div></div>';
+    }
+    var r = cicloUI.resumen;
+    if(!r){
+      return h + (cicloUI.error ? '<div class="ciclo-error">' + esc(cicloUI.error) + '</div>' : '') +
+             '<div class="row"><button class="btn secondary" id="btnCicloRevisar">Volver a revisar</button><button class="btn secondary" id="btnCicloCancelar">Cancelar</button></div></div>';
+    }
+    var k = r.conteos || {}, intentos = r.intentos_abiertos || [], abiertos = r.examenes_abiertos || [];
+    // 1. Revisión
+    h += '<div class="ciclo-paso"><h3>1. Revisión</h3>';
+    if(intentos.length){
+      h += '<div class="ciclo-error"><b>' + intentos.length + ' alumno(s) contestando un examen ahora:</b><ul class="ciclo-lista">' +
+           intentos.map(function(i){ return '<li>' + esc(i.alumno) + ' — ' + esc(i.examen) + '</li>'; }).join("") +
+           '</ul>Espera a que terminen y vuelve a revisar.</div>';
+    }
+    if(abiertos.length){
+      h += '<div class="ciclo-aviso"><b>Exámenes abiertos o programados:</b><ul class="ciclo-lista">' +
+           abiertos.map(function(m){ return '<li>' + esc(m.nombre) + (m.cierra_en ? ' — cierra ' + esc(fechaHoraCorta(m.cierra_en)) : ' — sin hora de cierre') + '</li>'; }).join("") + '</ul>';
+      h += '<label class="ciclo-check"><input type="checkbox" id="chkCicloForzar"' + (cicloUI.forzar ? ' checked' : '') + '> Desactivarlos al cerrar el ciclo</label></div>';
+    }
+    if(!intentos.length && !abiertos.length) h += '<div class="ciclo-ok">No hay exámenes abiertos ni alumnos contestando.</div>';
+    h += '<div id="cicloPendientes">' + htmlPendientesCiclo() + '</div>';
+    if(cambiosPendientes) h += '<div class="ciclo-aviso">Este equipo tiene cambios sin subir al Excel de Drive. Súbelos antes con «Actualizar en Google Drive» (de todos modos entran a la copia del ciclo).</div>';
+    h += '</div>';
+    // 2. Qué pasa
+    var grupos = gruposDelEquipo();
+    h += '<div class="ciclo-paso"><h3>2. Qué se guarda y qué se limpia</h3><div class="ciclo-conteos">';
+    h += '<span>Asistencias: <b>' + num(k.asistencias) + '</b></span><span>Calificaciones por unidad: <b>' + num(k.calificaciones) + '</b></span>';
+    h += '<span>Remedial y extraordinarios: <b>' + num(k.etapas) + '</b></span><span>Resultados de examen: <b>' + num(k.resultados) + '</b></span>';
+    h += '<span>Intentos de examen: <b>' + num(k.intentos) + '</b></span><span>Asignaciones de examen: <b>' + num(k.asignaciones) + '</b></span></div>';
+    h += '<ul class="ciclo-lista">';
+    h += '<li>Todo eso se guarda en el <b>historial</b> de Supabase con el nombre del ciclo y se vacía para el ciclo nuevo.</li>';
+    h += '<li><b>Exámenes:</b> los ' + num(k.examenes) + ' (con ' + num(k.preguntas) + ' preguntas) quedan como banco, desactivados, para reutilizarlos.</li>';
+    h += '<li><b>Alumnos:</b> los ' + num(k.alumnos_activos) + ' activos quedan inactivos hasta que aparezcan en un grupo del ciclo nuevo; conservan matrícula y contraseña.</li>';
+    if(k.respaldos_viejos) h += '<li><b>Respaldos viejos:</b> ' + num(k.respaldos_viejos) + ' tabla(s) pasan al historial y se borran.</li>';
+    h += '<li><b>En este equipo:</b> ' + (grupos.length ? 'se quitan ' + grupos.length + ' grupo(s) (' + esc(grupos.map(function(g){ return g.hoja; }).join(", ")) + ') con sus asistencias y calificaciones, después de guardar una copia' : 'no hay grupos que quitar') + '. El Excel de Drive no se toca.</li>';
+    h += '</ul></div>';
+    // 3. Datos y confirmación
+    h += '<div class="ciclo-paso"><h3>3. Cerrar</h3>';
+    h += '<div class="field"><label for="cicloNombre">Nombre del ciclo que se cierra</label><input type="text" id="cicloNombre" maxlength="80" value="' + esc(cicloUI.nombre) + '"></div>';
+    h += '<div class="field"><label for="cicloExcel">Excel del ciclo nuevo en Drive (opcional)</label><input type="text" id="cicloExcel" value="' + esc(cicloUI.excel) + '" placeholder="https://docs.google.com/spreadsheets/d/..."></div>';
+    h += '<p class="helptext" style="margin-top:-4px;">Si todavía no lo tienes, déjalo vacío y cámbialo después con «Cambiar Excel».</p>';
+    h += '<div class="field"><label for="cicloConfirmar">Escribe <b>CERRAR</b> para confirmar</label><input type="text" id="cicloConfirmar" autocomplete="off" value="' + esc(cicloUI.confirmacion) + '"></div>';
+    if(cicloUI.error) h += '<div class="ciclo-error">' + esc(cicloUI.error) + '</div>';
+    var listo = (cicloUI.confirmacion || "").trim().toUpperCase() === "CERRAR" && !intentos.length && !cicloUI.cerrando;
+    h += '<div class="row"><button class="btn danger" id="btnCicloCerrar"' + (listo ? '' : ' disabled') + '>' + (cicloUI.cerrando ? 'Cerrando el ciclo… no cierres FullStatus' : 'Cerrar el ciclo') + '</button>';
+    h += '<button class="btn secondary" id="btnCicloCancelar"' + (cicloUI.cerrando ? ' disabled' : '') + '>Cancelar</button></div>';
+    return h + '</div></div>';
+  }
+  function attachCiclo(){
+    function en(id, ev, fn){ var el = document.getElementById(id); if(el) el.addEventListener(ev, fn); }
+    en("btnCicloAbrir", "click", function(){ cicloUI.abierto = true; cicloUI.confirmacion = ""; cargarResumenCiclo(); });
+    en("btnCicloCancelar", "click", function(){ var l = cicloUI.lista, la = cicloUI.listaAbierta, d = cicloUI.drive; cicloUI = nuevoCicloUI(); cicloUI.lista = l; cicloUI.listaAbierta = la; cicloUI.drive = d; render(); });
+    en("btnCicloRevisar", "click", function(){ cargarResumenCiclo(); });
+    en("btnCicloSesion", "click", function(){ var api = window.FullStatusSupabase; if(api && api.abrir) api.abrir(); });
+    en("cicloNombre", "input", function(ev){ cicloUI.nombre = ev.target.value; });
+    en("cicloExcel", "input", function(ev){ cicloUI.excel = ev.target.value; });
+    en("cicloConfirmar", "input", function(ev){
+      cicloUI.confirmacion = ev.target.value;
+      var b = document.getElementById("btnCicloCerrar"), r = cicloUI.resumen || {};
+      if(b) b.disabled = !(ev.target.value.trim().toUpperCase() === "CERRAR" && !(r.intentos_abiertos || []).length && !cicloUI.cerrando);
+    });
+    en("chkCicloForzar", "change", function(ev){ cicloUI.forzar = ev.target.checked; });
+    en("btnCicloCerrar", "click", function(){ ejecutarCierreCiclo(); });
+    en("btnCicloLista", "click", function(){
+      cicloUI.listaAbierta = !cicloUI.listaAbierta;
+      if(cicloUI.listaAbierta && !Array.isArray(cicloUI.lista)) cargarListaCiclos(); else render();
+    });
+    en("btnCicloRecienOk", "click", function(){ try{ sessionStorage.removeItem(CICLO_RECIEN_KEY); }catch(e){} render(); });
+    en("btnCicloLimpiarEquipo", "click", function(){ respaldarYLimpiarEquipo(); });
+    en("btnCambiarExcel", "click", function(){
+      pedirTexto("Pega el enlace (o el ID) del Excel de esta escuela en Drive. Para el ciclo nuevo, usa el Excel nuevo:", function(valor){
+        var id = extraerIdDrive(valor);
+        if(!id){ showToast("Ese enlace no es de un archivo de Drive."); return; }
+        if(id === GOOGLE_SHEET_ID){ showToast("Ese ya es el Excel de esta escuela."); return; }
+        function aplicar(){
+          var p = cambiarExcelEscuela(escuelaActual.id, id);
+          showToast("Excel cambiado. Recargando…");
+          Promise.resolve(p).then(function(){ location.reload(); });
+        }
+        if(state.grupos.length) confirmar("Este equipo tiene " + state.grupos.length + " grupo(s) en esta escuela. Con el Excel nuevo, al actualizar en Drive esos grupos se escribirán en él. ¿Cambiar de todos modos?", aplicar, null, {seguro: true});
+        else aplicar();
+      }, {placeholder: "https://docs.google.com/spreadsheets/d/..."});
+    });
+    document.querySelectorAll("[data-ciclo-drive]").forEach(function(b){
+      b.addEventListener("click", function(){ guardarCicloEnDrive(Number(b.getAttribute("data-ciclo-drive")), b.getAttribute("data-ciclo-nombre") || ""); });
+    });
+  }
+
+  // =========================================================
   // EVENTOS
   // =========================================================
   function attachHandlers(){
+    attachCiclo();
     // Calificaciones
     var selGrupoCalif = document.getElementById("selGrupoCalif");
     if(selGrupoCalif) selGrupoCalif.addEventListener("change", function(){ state.grupoActivoId = selGrupoCalif.value; calUnidad = ""; calEtapa = "ordinario"; saveState(false); render(); });
@@ -4036,24 +4608,24 @@
     var btnAgregarNuevosDrive = document.getElementById("btnAgregarNuevosDrive");
     if(btnAgregarNuevosDrive) btnAgregarNuevosDrive.addEventListener("click", function(){
       if(!navigator.onLine){ showToast("Sin conexión: no se puede leer el Excel de Drive."); return; }
-      iniciarGoogleDrive(function(accessToken){
+      confirmarExcelDelCiclo(function(){ iniciarGoogleDrive(function(accessToken){
         agregarGruposNuevosDeDrive(accessToken).catch(function(err){
           console.error(err);
           showToast(err.message || "No se pudieron agregar los grupos nuevos.");
         });
-      });
+      }); });
     });
 
     var btnCargarGoogle = document.getElementById("btnCargarGoogle");
     if(btnCargarGoogle) btnCargarGoogle.addEventListener("click", function(){
-      iniciarGoogleDrive(function(accessToken){
+      confirmarExcelDelCiclo(function(){ iniciarGoogleDrive(function(accessToken){
         cargarGruposGoogle(accessToken).catch(function(err){
           console.error(err);
           var estadoEl = document.getElementById("cargarGoogleEstado");
           if(estadoEl) estadoEl.textContent = "";
           showToast(err.message || "No se pudieron cargar los grupos desde Google Sheets.");
         });
-      });
+      }); });
     });
 
     var sel = document.getElementById("selGrupoActivo");
@@ -4560,7 +5132,10 @@
   })();
   asegurarGoogleIdentity().catch(function(){ /* se reintentará al primer clic */ });
   restaurarCacheLocal().then(function(){
-    setTab("pasar");
+    setTab(leerCicloRecien() ? "grupos" : "pasar");
+    // Tras cerrar el ciclo la recarga conserva el desplazamiento (el botón estaba abajo): se sube para ver el aviso.
+    if(leerCicloRecien()) setTimeout(function(){ window.scrollTo(0, 0); }, 80);
+    setTimeout(revisarCicloRemoto, 2500);
     sincronizarPendientes();
     // Calificaciones oficiales de la escuela: se aplican solas al abrir (espera un momento a que la sesión esté lista).
     setTimeout(function(){ aplicarOficialesAutomatico(true); }, 4000);

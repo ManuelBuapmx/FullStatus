@@ -32,7 +32,7 @@ Aplicación web de una sola página, en JavaScript puro (sin framework ni bundle
 | Windows (Electron) | `electron-main.cjs` levanta un servidor local interno en el puerto 5173 y abre una ventana apuntando a él (necesario para el inicio de sesión de Google). Sirve solo los archivos de la interfaz (los de `index.html`, `vendor/` y `fonts/`); cualquier otra ruta (`.git`, `package.json`, código del proceso principal, etc.) responde 403 y una URL mal formada responde 400. Se empaqueta con electron-builder (target `nsis`). |
 
 - **Archivo de lógica único:** `app.js` es una IIFE con todo el código; `index.html` solo contiene el esqueleto (cabecera, 6 pestañas, panel y toast) y `app.js` renderiza el resto.
-- **Pestañas:** `Grupos` (crear grupos, alumnos, cargar de Drive), `Pasar lista` (una tarjeta por alumno; segundo pase para convertir faltas en retardos), `Historial y exportar` (consultar, justificar, editar/eliminar/renombrar fechas, unidades y periodos, copiar al portapapeles, descargar xlsx, actualizar Drive), `Calificaciones` (tabla por grupo y unidad con la asistencia calculada sola; ver "Calificaciones") `Resultados` (lectura de los exámenes en Supabase, solo lectura) y `Exámenes` (subir exámenes por script a Supabase; ver "Exámenes").
+- **Pestañas:** `Grupos` (crear grupos, alumnos, cargar de Drive, cambiar el Excel de la escuela y cerrar el ciclo escolar; ver "Ciclo escolar"), `Pasar lista` (una tarjeta por alumno; segundo pase para convertir faltas en retardos), `Historial y exportar` (consultar, justificar, editar/eliminar/renombrar fechas, unidades y periodos, copiar al portapapeles, descargar xlsx, actualizar Drive), `Calificaciones` (tabla por grupo y unidad con la asistencia calculada sola; ver "Calificaciones") `Resultados` (lectura de los exámenes en Supabase, solo lectura) y `Exámenes` (subir exámenes por script a Supabase; ver "Exámenes").
 - **Dependencias externas en ejecución:** Google Identity Services (`accounts.google.com/gsi/client`, se carga con reintentos por `asegurarGoogleIdentity`) y Supabase (pestañas Resultados y Exámenes, y la publicación de asistencias y calificaciones). ExcelJS (`vendor/`) y la fuente Inter (`fonts/`) son locales. Todo lo demás es offline.
 
 ## Datos y persistencia
@@ -138,6 +138,19 @@ powershell -ExecutionPolicy Bypass -File .\actualizar.ps1 -Probar
 
 > Mantén el proyecto fuera de carpetas sincronizadas con Google Drive: causan errores EPERM al compilar con electron-builder.
 
+## Ciclo escolar (cerrar un ciclo y empezar el siguiente)
+
+Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windows y APK, el mismo `app.js`; sección «CICLO ESCOLAR»). Se aprieta **una vez**, cuando termina el último extraordinario y **antes** de cargar los grupos del ciclo nuevo.
+
+1. **Revisión** (Supabase `ciclo_resumen` y `ciclo_pendientes`, solo administrador): si alguien está contestando un examen no deja cerrar; los exámenes abiertos o programados bloquean salvo que se marque «Desactivarlos al cerrar el ciclo»; los remediales o extraordinarios pendientes solo se avisan, con nombres.
+2. **Qué pasa** (Supabase `cerrar_ciclo`, todo o nada): todo el ciclo se guarda en el **historial** (esquema `historico`, que la API no expone) con el nombre del ciclo, junto con una copia de los datos locales del equipo que cierra; se vacían asistencias, calificaciones, unidades, asignaciones, intentos y resultados; los exámenes quedan como **banco** (desactivados, con sus preguntas); todos los alumnos quedan **inactivos** (conservan matrícula y contraseña) salvo el grupo de prueba; las tablas de respaldo viejas (`respaldo_*`, `*_respaldo_*`, `zz_*`) pasan al historial y se borran; `config.ciclo_desde` = fecha del cierre.
+3. **Este equipo** se limpia (todas sus escuelas): grupos, asistencias, justificantes, calificaciones y la copia local del Excel (si no, `restaurarCacheLocal` volvería a crear los grupos viejos al abrir). El Excel de Drive **no se toca**. Opcional: el enlace del Excel del ciclo nuevo.
+4. **Después:** «Cambiar Excel» (en «Grupos institucionales») con el Excel del ciclo nuevo → «Cargar archivo institucional desde Drive» → pasar lista como siempre. Cada alumno vuelve a quedar **activo solo** en cuanto se publican asistencias o calificaciones de un grupo nuevo donde aparece (o al asignarle un examen); esa primera vez también toma su grupo nuevo.
+5. **Otros equipos** (Windows / APK): al abrir consultan `ultimo_ciclo_cerrado` (pública) y, si todavía tienen grupos creados antes del cierre, muestran «Guardar copia y limpiar este equipo» (`respaldar_equipo` + limpieza de esos grupos; los creados después del cierre se quedan). Mientras tanto Supabase ya no acepta sus publicaciones: `publicar_asistencias`, `publicar_calificaciones` y `publicar_etapas` ignoran los grupos de `historico.grupos_cerrados`, y `publicar_asistencias` ignora las marcas anteriores a `ciclo_desde`.
+6. **Ciclos anteriores:** lista de ciclos cerrados (`ciclos_cerrados`) y «Guardar copia en Drive» (`descargar_ciclo` → JSON en la carpeta del Excel de la escuela). En el APK la autorización de Google puede no abrir; desde Windows sí.
+
+Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
+
 ## Flujo de uso
 
 1. **Grupos:** cargar el archivo institucional desde Drive (queda guardado en el dispositivo).
@@ -147,6 +160,13 @@ powershell -ExecutionPolicy Bypass -File .\actualizar.ps1 -Probar
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-12 14:55 (México) — Ciclo escolar: botón «Cerrar ciclo escolar» (Windows + APK) y arreglo del cuadro de texto
+- **Pedido:** «Ya casi termina el ciclo escolar, ¿cómo renuevo todo el sistema para el nuevo ciclo?». Decisión del profesor: construir el botón ya (no hace nada hasta apretarlo) y que los alumnos solo vean el ciclo nuevo (lo anterior queda en el historial, solo para él).
+- **Supabase** (migraciones `ciclo_escolar_historial_y_cierre` y `ciclo_escolar_publicar_respeta_ciclo_cerrado`): esquema `historico` (`ciclos`, `filas` jsonb, `grupos_cerrados`, `respaldos_equipo`; RLS y sin permisos para `anon`/`authenticated`), funciones `ciclo_resumen`, `ciclo_pendientes`, `cerrar_ciclo`, `ultimo_ciclo_cerrado` (pública), `ciclos_cerrados`, `respaldar_equipo`, `descargar_ciclo` y el disparador `trg_asignacion_activa_alumno`. `publicar_asistencias`, `publicar_calificaciones` y `publicar_etapas` ignoran grupos de ciclos cerrados y reactivan al alumno inactivo que aparece en un grupo nuevo; mientras no se cierre ningún ciclo se comportan igual que antes.
+- **App:** tarjeta «Ciclo escolar» en Grupos (revisión, qué se guarda y qué se limpia, nombre sugerido según las asistencias, Excel nuevo opcional, confirmación escribiendo CERRAR), aviso al recargar, aviso y limpieza en otros equipos, «Cambiar Excel» de la escuela con aviso si es el del ciclo cerrado, «Ciclos anteriores» y «Guardar copia en Drive». Ver la sección «Ciclo escolar».
+- **Arreglo:** `pedirTexto` usaba una variable `opciones` que no recibía (desde el 3/dic tronaba con ReferenceError): **justificar una falta** y **Renombrar** escuela no hacían nada. Ya funcionan.
+- **Probado:** cierre completo contra la base real dentro de una transacción revertida (se negó sin forzar por el Extraordinario 1 de la Unidad 2 de Inglés VI abierto; forzado guardó 2,713 asistencias, 372 calificaciones, 156 resultados, 160 intentos, 685 preguntas y 12 tablas de respaldo; quedaron activos solo los 2 alumnos del grupo de prueba 12F; después, el grupo viejo 10A fue rechazado, un grupo nuevo 8A guardó solo las marcas de 2027 y reactivó a Álvaro con grupo 8A, y asignar un examen reactivó a Cadenas). Al final la base quedó igual que antes. En la app (navegador simulado): cierre, limpieza, copia local del Excel borrada, aviso tras recargar, «Cambiar Excel», ciclos anteriores, limpieza de otro equipo (se queda el grupo creado después del cierre), arreglos de 7A/10A/10B desactivados tras un cierre y justificar una falta.
 
 ### 2026-12-10 00:25 (México) — Remedial: entra a la lista quien ya presentó el remedial aunque no tenga ordinario capturado
 
