@@ -324,6 +324,9 @@ input[type=datetime-local], input[type=search]{min-height:44px;font-family:inher
 .viv-salidas{font-weight:700;color:#64748b;white-space:nowrap;}
 .viv-salidas.alerta{color:#b45309;}
 .viv-salidas.max{color:#b91c1c;}
+.viv-acciones{display:flex;flex-wrap:wrap;gap:6px;}
+.viv-acciones .btn{white-space:nowrap;}
+.viv-confirmar{border:1px solid var(--brand-accent);border-radius:8px;padding:12px;margin:8px 0 12px;background:var(--accent-soft);}
 .exa-barra{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0 6px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:var(--radius);}
 .exa-resumen{font-weight:700;flex:1 1 auto;}
 .exa-check{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;color:var(--ink-soft);cursor:pointer;}

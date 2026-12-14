@@ -730,7 +730,7 @@
     }
     if (est.materiaNombre) {
       if (!est.materiaId) {
-        info = '«' + nombreDestino() + '» todavía no existe en Supabase: se creará activa al subir el examen.';
+        info = '«' + nombreDestino() + '» todavía no existe en Supabase: se creará activa al subir el examen. Si todavía no tienes las preguntas, usa «Crear examen vacío» para asignar alumnos y fijar el horario desde ya.';
       } else if (est.existentes) {
         var sec = seccionDestino();
         var deUnidad = est.existentes.filter(function (q) { return mismaUnidad(q.seccion, sec); });
@@ -755,8 +755,29 @@
       est.materiaNombre ? h('p', { style: 'margin:6px 0 0;font-weight:600', text: 'Se subirá a: «' + nombreDestino() + '»' }) : null,
       infoVers ? h('p', { 'class': 'helptext', text: infoVers }) : null,
       aviso ? h('p', { style: 'color:var(--falta);font-weight:600', text: aviso }) : null,
-      info ? h('p', { 'class': 'helptext', text: info }) : null
+      info ? h('p', { 'class': 'helptext', text: info }) : null,
+      (est.materiaNombre && !est.materiaId && est.materias.length) ? h('div', { 'class': 'row', style: 'margin-top:8px' }, [botonCrearVacio()]) : null
     ]);
+  }
+  // PRISMAL MESH (14/dic/2026): «Crear examen vacío». Crea el examen sin preguntas para poder asignar alumnos y fijar el
+  // horario antes de tener el examen listo. Los alumnos asignados ven su botón como «Aún no abre» hasta que se suban las
+  // preguntas (después se suben aquí mismo con el mismo destino y caen en ese examen, sin perder las asignaciones).
+  function botonCrearVacio() {
+    var b = boton(est.ocupado === 'Creando examen...' ? 'Creando…' : 'Crear examen vacío', 'secondary', function () {
+      if (navigator.onLine === false) { est.err = 'No hay conexión. Inténtalo cuando tengas internet.'; pintar(); return; }
+      var destino = nombreDestino();
+      est.err = ''; est.msg = ''; est.ocupado = 'Creando examen...'; pintar();
+      cargarMaterias().then(function () {
+        if (buscarDestino()) return null;   // alguien ya lo creó (otro equipo): no se duplica
+        return crearMateriaDestino(destino);
+      }).then(function (id) {
+        est.ocupado = '';
+        est.msg = (id ? 'Se creó «' + destino + '» vacío.' : '«' + destino + '» ya existía.') + ' Asigna a los alumnos y fija el horario en «Mis exámenes» → Ajustes; les aparecerá el botón como «Aún no abre» hasta que subas las preguntas aquí con este mismo destino.';
+        return cargarMaterias().then(function () { return Promise.all([actualizarDestino(), cargarResumen()]); });
+      }).then(pintar).catch(function (e) { fallo(e, 'No se pudo crear el examen. '); });
+    });
+    b.disabled = !!est.ocupado || !haySesion();
+    return b;
   }
 
   function vistaScript() {
@@ -918,7 +939,7 @@
       var modo = modoEfectivo();
       var dup = modo === 'agregar' ? contarDuplicados(lista, existentes, sec) : 0;
       var resumen = 'Vas a subir ' + lista.length + ' pregunta(s) a «' + nombreDestino() + '» (' + sec + '). '
-        + (est.materiaId ? '' : 'La materia todavía no existe: se creará DESACTIVADA. ')
+        + (est.materiaId ? '' : 'El examen todavía no existe: se creará activo. ')
         + (modo === 'reemplazar' ? (act ? 'Se desactivarán ' + act + ' pregunta(s) activa(s) de esta unidad. ' : '') + 'La numeración empieza en 1. ' : 'Se agregarán al final de esta unidad. ')
         + (dup ? '⚠ ' + dup + ' ya existen activas con el mismo texto en esta unidad (quedarían duplicadas). ' : '')
         + 'No lo hagas mientras haya alumnos contestando: se calificaría mal.';
@@ -1270,16 +1291,87 @@
       case 'sin_entrar': return 'Tiene acceso y todavía no entra';
       case 'sin_asignar': return 'Lo necesita (reprobó la etapa anterior) pero no está asignado';
       case 'programado': return 'Tiene acceso cuando abra el examen';
-      case 'no_presento': return 'El horario cerró y no lo presentó';
+      case 'no_presento': return f.resultado_id ? 'Registrado como «No presentó» (0)' : 'El horario cerró y no lo presentó';
       case 'bloqueado': return 'Sin acceso (se le quitó o se le cerró el intento)';
       case 'otra_version': return 'Presenta ' + (/(versi[oó]n\s*[a-z])/i.exec(f.otra_version || '') || [, 'otra versión'])[1];
       default: return '';
     }
   }
+  // --- Acciones por alumno desde «En vivo» (14/dic/2026) ------------------------------------------
+  // PRISMAL MESH. Lo que antes había que pedir a mano en Supabase ahora se hace desde aquí (Windows y APK):
+  // expulsar a quien está contestando, borrar un resultado para que lo vuelva a presentar, quitar o devolver el
+  // acceso y registrar «No presentó» (0). Cada acción pide confirmación dentro de la pestaña (sin confirm()).
+  // En remedial y Extraordinario 1 y 2, si el resultado (o el 0) queda reprobado, el servidor asigna solo el
+  // siguiente extraordinario de esa unidad (y lo crea vacío si todavía no existe).
+  var VIVO_ACCIONES = {
+    expulsar: { texto: 'Expulsar', clase: 'danger', rpc: 'expulsar_de_examen',
+      pregunta: function (f, rk) { return 'Expulsar a ' + f.nombre + ' de este examen. Se le cierra en este momento con calificación 0 (lo que llevaba contestado queda guardado).' + (rk >= 2 && rk <= 4 ? ' Se le asignará solo el siguiente extraordinario.' : ''); },
+      listo: function (f) { return f.nombre + ' quedó expulsado (0).'; } },
+    borrar: { texto: 'Borrar resultado', clase: 'danger', rpc: 'reactivar_examen',
+      pregunta: function (f, rk) { return 'Borrar el resultado de ' + f.nombre + (f.total ? ' (' + f.correctas + '/' + f.total + ')' : '') + '. Podrá presentarlo de nuevo desde cero mientras el examen esté abierto; el resultado anterior queda guardado en el servidor.' + (rk >= 2 && rk <= 4 ? ' Si por ese resultado se le había asignado el siguiente extraordinario y todavía no entra, también se le quita.' : ''); },
+      listo: function (f) { return 'Se borró el resultado de ' + f.nombre + '. Ya puede volver a presentarlo.'; } },
+    quitar: { texto: 'Quitar acceso', clase: 'secondary', rpc: 'quitar_acceso_examen',
+      pregunta: function (f) { return 'Quitar el acceso de ' + f.nombre + ' a este examen. Ya no le aparecerá el botón; se lo puedes devolver después.'; },
+      listo: function (f) { return 'Se quitó el acceso a ' + f.nombre + '.'; } },
+    devolver: { texto: 'Dar acceso', clase: 'secondary', rpc: 'devolver_acceso_examen',
+      pregunta: function (f) { return 'Dar acceso a ' + f.nombre + ' a este examen. Le aparecerá el botón con el horario del examen.'; },
+      listo: function (f) { return f.nombre + ' ya tiene acceso.'; } },
+    no_presento: { texto: 'No presentó', clase: 'secondary', rpc: 'marcar_no_presento',
+      pregunta: function (f, rk) { return 'Registrar a ' + f.nombre + ' como «No presentó», con calificación 0.' + (rk >= 2 && rk <= 4 ? ' Se le asignará solo el siguiente extraordinario.' : ''); },
+      listo: function (f) { return f.nombre + ' quedó como «No presentó» (0).'; } }
+  };
+  function accionesDeFila(f) {
+    switch (f.estado) {
+      case 'contestando': case 'cerrando': return ['expulsar'];
+      case 'terminado': case 'expulsado': case 'anulado': return f.resultado_id ? ['borrar'] : [];
+      case 'no_presento': return f.resultado_id ? ['borrar'] : ['no_presento', 'devolver'];
+      case 'sin_entrar': case 'programado': return ['no_presento', 'quitar'];
+      case 'sin_asignar': return ['devolver', 'no_presento'];
+      case 'bloqueado': return ['devolver'];
+      default: return [];
+    }
+  }
+  function pedirAccionVivo(clave, f) {
+    var v = est.vivo; if (!v) return;
+    v.confirmar = { clave: clave, fila: f }; v.aviso = ''; v.errorAccion = '';
+    if (v.nodo && v.nodo.isConnected) { pintarContenidoVivo(v.nodo); v.nodo.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  }
+  function ejecutarAccionVivo() {
+    var v = est.vivo; if (!v || !v.confirmar || v.ejecutando) return;
+    var c = v.confirmar, a = VIVO_ACCIONES[c.clave], f = c.fila;
+    if (navigator.onLine === false) { v.errorAccion = 'No hay conexión. Inténtalo cuando tengas internet.'; pintarContenidoVivo(v.nodo); return; }
+    var cuerpo = c.clave === 'borrar' ? { p_resultado_id: Number(f.resultado_id) } : { p_materia_id: Number(v.materia.id), p_matricula: String(f.matricula) };
+    v.ejecutando = true; v.errorAccion = ''; pintarContenidoVivo(v.nodo);
+    sesionApi().rpc(a.rpc, cuerpo).then(function (r) {
+      if (r && r.sinSesion) throw new Error('Inicia sesión en «☁ Alumnos» (administrador) para hacer esto.');
+      if (est.vivo !== v) return;
+      v.confirmar = null; v.aviso = a.listo(f);
+      cargarEnVivo();
+    }).catch(function (e) {
+      if (est.vivo === v) v.errorAccion = (e && e.message) || String(e);
+    }).then(function () {
+      v.ejecutando = false;
+      if (est.vivo === v && v.nodo && v.nodo.isConnected) pintarContenidoVivo(v.nodo);
+    });
+  }
+  function cajaConfirmarVivo(v, rk) {
+    var c = v.confirmar, a = VIVO_ACCIONES[c.clave];
+    var si = boton(v.ejecutando ? 'Un momento…' : 'Sí, ' + a.texto.toLowerCase(), '', function () { ejecutarAccionVivo(); });
+    si.disabled = !!v.ejecutando;
+    var no = boton('Cancelar', 'secondary', function () { v.confirmar = null; v.errorAccion = ''; pintarContenidoVivo(v.nodo); });
+    no.disabled = !!v.ejecutando;
+    return h('div', { 'class': 'viv-confirmar' }, [
+      h('p', { style: 'margin:0 0 10px', text: a.pregunta(c.fila, rk) }),
+      v.errorAccion ? h('p', { 'class': 'exa-aviso error', text: v.errorAccion }) : null,
+      h('div', { 'class': 'row', style: 'margin:0' }, [si, no])
+    ]);
+  }
   function pintarContenidoVivo(nodo) {
     var v = est.vivo; nodo.textContent = '';
     if (!v) return;
     if (v.error) nodo.appendChild(h('p', { 'class': 'exa-aviso error', text: v.error }));
+    if (v.aviso) nodo.appendChild(h('p', { 'class': 'exa-aviso', text: v.aviso }));
+    if (v.confirmar && v.datos) nodo.appendChild(cajaConfirmarVivo(v, Number((v.datos.examen && v.datos.examen.rango) || 1)));
     if (!v.datos) { if (v.cargando) nodo.appendChild(h('p', { 'class': 'helptext', text: 'Consultando…' })); return; }
     var d = v.datos, filas = (d.alumnos || []).slice();
     var cuenta = { todos: filas.length, contestando: 0, sin_entrar: 0, sin_asignar: 0, terminado: 0, otros: 0 };
@@ -1300,7 +1392,7 @@
     });
     if (!vis.length) { nodo.appendChild(h('p', { 'class': 'empty', text: filas.length ? 'Nadie en este filtro.' : 'Nadie tiene acceso a este examen todavía. Asigna alumnos en «Ajustes».' })); return; }
     var tabla = h('table', { 'class': 'viv-tabla' });
-    tabla.appendChild(h('thead', {}, [h('tr', {}, [h('th', { text: 'Alumno' }), h('th', { text: 'Grupo' }), h('th', { text: 'Estado' }), h('th', { text: 'Avance / resultado' }), h('th', { text: 'Salidas' })])]));
+    tabla.appendChild(h('thead', {}, [h('tr', {}, [h('th', { text: 'Alumno' }), h('th', { text: 'Grupo' }), h('th', { text: 'Estado' }), h('th', { text: 'Avance / resultado' }), h('th', { text: 'Salidas' }), h('th', { text: 'Acciones' })])]));
     var tb = h('tbody');
     vis.forEach(function (f) {
       var sal = Number(f.salidas || 0);
@@ -1309,7 +1401,13 @@
         h('td', { text: f.grupo || '' }),
         h('td', {}, [h('span', { 'class': 'viv-estado viv-' + f.estado, text: VIVO_TEXTO[f.estado] || f.estado })]),
         h('td', { text: detalleVivo(f, d, v.recibido || Date.now()) }),
-        h('td', {}, [h('span', { 'class': 'viv-salidas' + (sal > 0 ? ' alerta' : '') + (sal >= d.max_salidas ? ' max' : ''), text: sal + ' / ' + d.max_salidas })])
+        h('td', {}, [h('span', { 'class': 'viv-salidas' + (sal > 0 ? ' alerta' : '') + (sal >= d.max_salidas ? ' max' : ''), text: sal + ' / ' + d.max_salidas })]),
+        h('td', {}, [h('div', { 'class': 'viv-acciones' }, accionesDeFila(f).map(function (k) {
+          var a = VIVO_ACCIONES[k];
+          var b = boton(k === 'devolver' && f.estado === 'bloqueado' ? 'Devolver acceso' : a.texto, (a.clase ? a.clase + ' ' : '') + 'exa-mini', function () { pedirAccionVivo(k, f); });
+          b.disabled = !!v.ejecutando;
+          return b;
+        }))])
       ]));
     });
     tabla.appendChild(tb);
