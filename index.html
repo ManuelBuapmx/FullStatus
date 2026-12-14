@@ -2,6 +2,7 @@
 <html lang="es-MX">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>FullStatus</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -15,6 +16,16 @@
   if (window.fullstatusEscritorio === true || navigator.userAgent.includes("Electron")) {
     document.documentElement.classList.add("is-electron");
   }
+  // PRISMAL MESH (14/dic/2026): vista de celular (APK de Admin y navegador angosto). En la app de Windows nunca se usa,
+  // aunque la ventana se haga angosta: así el Admin de Windows se ve exactamente igual que antes.
+  (function () {
+    var de = document.documentElement;
+    if (de.classList.contains("is-electron") || !window.matchMedia) return;
+    var mq = window.matchMedia("(max-width: 760px)");
+    function aplicar() { de.classList.toggle("vista-celular", mq.matches); }
+    aplicar();
+    if (mq.addEventListener) mq.addEventListener("change", aplicar); else if (mq.addListener) mq.addListener(aplicar);
+  })();
 </script>
 
 <div class="launch-screen" aria-hidden="true">
@@ -41,12 +52,13 @@
   </header>
 
 <nav class="tabs">
-  <button data-tab="grupos" id="tabBtnGrupos">Grupos</button>
-  <button data-tab="pasar" id="tabBtnPasar">Pasar lista</button>
-  <button data-tab="historial" id="tabBtnHistorial">Historial y exportar</button>
-  <button data-tab="calificaciones" id="tabBtnCalificaciones">Calificaciones</button>
-  <button data-tab="resultados" id="tabBtnResultados">Resultados</button>
-  <button data-tab="examenes" id="tabBtnExamenes">Exámenes</button>
+  <!-- PRISMAL MESH (14/dic/2026): ícono y nombre corto solo se ven en la vista de celular (html.vista-celular, ver styles.css). -->
+  <button data-tab="grupos" id="tabBtnGrupos"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.2A4.8 4.8 0 0 1 7.3 14h3.4a4.8 4.8 0 0 1 4.8 4.8V20"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.3a4.8 4.8 0 0 1 3.5 4.5V20"/></svg></span><span class="tab-txt">Grupos</span><span class="tab-corto" aria-hidden="true">Grupos</span></button>
+  <button data-tab="pasar" id="tabBtnPasar"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M8 12.2l2.8 2.8L16.2 9"/></svg></span><span class="tab-txt">Pasar lista</span><span class="tab-corto" aria-hidden="true">Lista</span></button>
+  <button data-tab="historial" id="tabBtnHistorial"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17.2h2"/></svg></span><span class="tab-txt">Historial y exportar</span><span class="tab-corto" aria-hidden="true">Historial</span></button>
+  <button data-tab="calificaciones" id="tabBtnCalificaciones"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h3.6L18.8 8.8a2.3 2.3 0 0 0-3.3-3.3L4.3 16.7z"/><path d="M14 7l3.3 3.3"/><path d="M13 20h7"/></svg></span><span class="tab-txt">Calificaciones</span><span class="tab-corto" aria-hidden="true">Calif.</span></button>
+  <button data-tab="resultados" id="tabBtnResultados"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20.5h16.5"/><rect x="5" y="11" width="3.2" height="7" rx="1"/><rect x="10.4" y="5" width="3.2" height="13" rx="1"/><rect x="15.8" y="8.5" width="3.2" height="9.5" rx="1"/></svg></span><span class="tab-txt">Resultados</span><span class="tab-corto" aria-hidden="true">Resultados</span></button>
+  <button data-tab="examenes" id="tabBtnExamenes"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3.5H7a2.5 2.5 0 0 0-2.5 2.5v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9z"/><path d="M14 3.5V9h5.5M8.5 13h7M8.5 16.5h5"/></svg></span><span class="tab-txt">Exámenes</span><span class="tab-corto" aria-hidden="true">Exámenes</span></button>
 </nav>
 
 <section class="panel" id="panelContent"></section>

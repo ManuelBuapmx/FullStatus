@@ -613,6 +613,8 @@
   }
 
   function setTab(tab){
+    // Vista de celular: la barra de pestañas está abajo; al cambiar de pestaña se empieza desde arriba.
+    if(tab !== currentTab && document.documentElement.classList.contains("vista-celular")) window.scrollTo(0, 0);
     currentTab = tab;
     document.querySelectorAll("nav.tabs button").forEach(function(b){ b.classList.toggle("active", b.dataset.tab === tab); });
     render();
@@ -2481,17 +2483,17 @@
         vivo.filas.forEach(function(f){ html += '<tr>' + claves.map(function(k){ var v = f[k]; return '<td>' + esc(v !== null && typeof v === "object" ? JSON.stringify(v) : String(v == null ? "" : v)) + '</td>'; }).join("") + '</tr>'; });
         html += '</tbody></table></div>';
       } else {
-        html += '<div class="table-scroll"><table class="matriz"><thead><tr><th>Alumno</th><th>Matrícula</th><th>Grupo</th><th>Examen</th><th>Lleva</th><th>Le queda</th><th>Respondidas</th></tr></thead><tbody>';
+        html += '<div class="table-scroll"><table class="matriz tarjetas"><thead><tr><th>Alumno</th><th>Matrícula</th><th>Grupo</th><th>Examen</th><th>Lleva</th><th>Le queda</th><th>Respondidas</th></tr></thead><tbody>';
         vivo.filas.forEach(function(f){
           var nom = vivoPick(f, ["nombre", "alumno", "nombre_alumno"]), mat = vivoPick(f, ["matricula"]), gr = vivoPick(f, ["grupo"]);
           var ex = vivoPick(f, ["materia", "materia_nombre", "examen", "tipo_examen"]);
           var exTxt = ex ? ex.v : (f.materia_id != null ? (resDatos && resDatos.nombres[f.materia_id]) || "" : "");
           var tm = vivoTiempos(f, ahora);
           var rojo = tm.restante !== null && tm.restante <= 300;
-          html += '<tr><td title="' + esc(nom.v) + '">' + esc(nom.v) + '</td><td>' + esc(mat ? mat.v : "") + '</td><td>' + esc(gr ? gr.v : "") + '</td><td>' + esc(exTxt) + '</td>' +
-            '<td>' + (tm.transcurrido !== null ? vivoMmSs(tm.transcurrido) : "—") + '</td>' +
-            '<td' + (rojo ? ' style="color:var(--falta);font-weight:600;"' : '') + '>' + (tm.restante !== null ? vivoMmSs(tm.restante) : "—") + '</td>' +
-            '<td>' + esc(vivoAvance(f) || "—") + '</td></tr>';
+          html += '<tr><td class="tj-titulo" title="' + esc(nom.v) + '">' + esc(nom.v) + '</td><td class="tj-meta">' + esc(mat ? mat.v : "") + '</td><td class="tj-meta">' + esc(gr ? gr.v : "") + '</td><td class="tj-ancho">' + esc(exTxt) + '</td>' +
+            '<td class="tj-meta" data-l="Lleva">' + (tm.transcurrido !== null ? vivoMmSs(tm.transcurrido) : "—") + '</td>' +
+            '<td class="tj-lado"' + (rojo ? ' style="color:var(--falta);font-weight:600;"' : '') + '>' + (tm.restante !== null ? vivoMmSs(tm.restante) : "—") + '</td>' +
+            '<td class="tj-meta" data-l="Respondidas">' + esc(vivoAvance(f) || "—") + '</td></tr>';
         });
         html += '</tbody></table></div>';
       }
@@ -2556,10 +2558,11 @@
   function htmlTablaResultados(){
     var filas = resultadosFiltrados();
     if(filas.length === 0) return '<p class="empty">No hay resultados con estos filtros.</p>';
-    var html = '<div class="table-scroll"><table class="matriz"><thead><tr><th>Alumno</th><th>Matrícula</th><th>Grupo</th><th>Tipo de examen</th><th>Aciertos</th><th>Fecha</th><th>Reanud.</th><th>Acción</th></tr></thead><tbody>';
+    var html = '<div class="table-scroll"><table class="matriz tarjetas"><thead><tr><th>Alumno</th><th>Matrícula</th><th>Grupo</th><th>Tipo de examen</th><th>Aciertos</th><th>Fecha</th><th>Reanud.</th><th>Acción</th></tr></thead><tbody>';
     filas.forEach(function(f){
       var fecha = f.creado_en ? new Date(f.creado_en).toLocaleString("es-MX") : "";
-      html += '<tr><td title="'+esc(f.nombre||"")+'">'+esc(f.nombre||"")+'</td><td>'+esc(f.matricula||"")+'</td><td>'+esc(f.grupo||"")+'</td><td>'+esc(resDatos.nombres[f.materia_id]||"")+'</td><td>'+f.correctas+" / "+f.total+'</td><td>'+esc(fecha)+'</td><td title="'+esc(f.motivo||"")+'">'+(f.reanudaciones||0)+'</td><td><button class="link-sutil" data-reactivar="'+esc(f.id)+'">Reactivar</button></td></tr>';
+      // Las clases tj-* solo cambian algo en la vista de celular: cada fila se dibuja como tarjeta (ver styles.css).
+      html += '<tr><td class="tj-titulo" title="'+esc(f.nombre||"")+'">'+esc(f.nombre||"")+'</td><td class="tj-meta">'+esc(f.matricula||"")+'</td><td class="tj-meta">'+esc(f.grupo||"")+'</td><td class="tj-ancho">'+esc(resDatos.nombres[f.materia_id]||"")+'</td><td class="tj-lado">'+f.correctas+" / "+f.total+'</td><td class="tj-meta">'+esc(fecha)+'</td><td class="tj-meta" data-l="Reanud." title="'+esc(f.motivo||"")+'">'+(f.reanudaciones||0)+'</td><td class="tj-accion"><button class="link-sutil" data-reactivar="'+esc(f.id)+'">Reactivar</button></td></tr>';
     });
     return html + "</tbody></table></div>";
   }
@@ -5129,6 +5132,43 @@
       btn.title = escuelaActual.nombre + " — clic para cambiar de escuela";
       document.title = "FullStatus — " + escuelaActual.nombre;
     });
+  })();
+  // =========================================================
+  // VISTA DE CELULAR (14/dic/2026, PRISMAL MESH)
+  // =========================================================
+  // Solo con html.vista-celular (APK de Admin o navegador angosto; nunca en la app de Windows, ver index.html):
+  //  - el botón «☁ Alumnos» (lo crea supabase-asistencias.js flotando abajo) se acomoda en el encabezado, porque abajo
+  //    está la barra de pestañas;
+  //  - los textos de ayuda largos se muestran en 2 renglones con «ver más»; al tocarlos se abren o se vuelven a cerrar.
+  (function(){
+    var de = document.documentElement;
+    function esCelular(){ return de.classList.contains("vista-celular"); }
+    function acomodarBotonNube(){
+      var b = document.getElementById("fsb-boton"), cab = document.querySelector("header.top");
+      if(!b || !cab) return;
+      if(esCelular()){ if(b.parentNode !== cab) cab.appendChild(b); }
+      else if(b.parentNode !== document.body) document.body.appendChild(b);
+    }
+    function marcarTextosLargos(){
+      document.querySelectorAll("#panelContent .helptext:not([data-ht])").forEach(function(p){
+        p.setAttribute("data-ht", "1");
+        if((p.textContent || "").trim().length > 170 && !p.querySelector("a,button,input,select,textarea,label")) p.classList.add("ht-larga");
+      });
+    }
+    var pendiente = false;
+    function revisar(){
+      if(pendiente) return;
+      pendiente = true;
+      (window.requestAnimationFrame || setTimeout)(function(){ pendiente = false; acomodarBotonNube(); if(esCelular()) marcarTextosLargos(); });
+    }
+    if(window.MutationObserver) new MutationObserver(revisar).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(revisar).observe(de, { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("click", function(ev){
+      if(!esCelular() || !ev.target.closest) return;
+      var p = ev.target.closest(".ht-larga");
+      if(p) p.classList.toggle("ht-abierta");
+    });
+    revisar();
   })();
   asegurarGoogleIdentity().catch(function(){ /* se reintentará al primer clic */ });
   restaurarCacheLocal().then(function(){

@@ -379,3 +379,154 @@ button.btn.exa-mini{padding:6px 12px;min-height:34px;font-size:.82rem;}
 .ciclo-drive .helptext{margin-top:0;}
 .card.ciclo-hecho{border-color:#a7f3d0;background:#f0fdf4;}
 .card.ciclo-pendiente{border-color:#fde68a;background:#fffbeb;}
+
+/* =====================================================================================================
+   PRISMAL MESH (14/dic/2026): VISTA DE CELULAR.
+   Solo aplica con html.vista-celular, que index.html pone en pantallas de hasta 760 px FUERA de la app de Windows
+   (APK de Admin y navegador). En Windows nada de esto se usa: el ícono y el nombre corto de las pestañas se ocultan.
+   ===================================================================================================== */
+nav.tabs .tab-ico, nav.tabs .tab-corto{display:none;}
+
+html.vista-celular{--nav-h:62px;-webkit-text-size-adjust:100%;}
+html.vista-celular body{font-size:15px;-webkit-tap-highlight-color:rgba(15,23,42,.08);}
+html.vista-celular #app{width:calc(100% - 20px);padding-bottom:8px;}
+
+/* Encabezado compacto: logo y nombre a la izquierda, «☁ Alumnos» a la derecha; escuela y estado abajo, en chico. */
+html.vista-celular header.top{
+  margin:0 -10px;padding:calc(10px + env(safe-area-inset-top)) 12px 9px;min-height:0;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 10px;border-bottom-width:3px;
+}
+html.vista-celular header.top h1{font-size:1.28rem;letter-spacing:.01em;}
+html.vista-celular .brand-lockup{gap:8px;}
+html.vista-celular .brand-mark{width:28px;height:28px;border-radius:7px;}
+html.vista-celular header.top .subtitle{display:none;}
+html.vista-celular header.top .conn{grid-column:1 / -1;white-space:normal;flex-wrap:wrap;gap:6px 8px;font-size:.74rem;line-height:1.25;}
+html.vista-celular .btn-escuela{max-width:100%;padding:5px 10px;font-size:.78rem;border-radius:999px;}
+html.vista-celular header.top #fsb-boton{
+  position:static;grid-column:2;grid-row:1;opacity:1;font-size:11.5px;padding:7px 11px;border-color:rgba(255,255,255,.3);
+  background:rgba(255,255,255,.1);white-space:nowrap;max-width:48vw;overflow:hidden;text-overflow:ellipsis;
+}
+
+/* Pestañas: barra fija abajo con íconos, como una app. */
+html.vista-celular nav.tabs{
+  position:fixed;left:0;right:0;bottom:0;z-index:60;margin:0;padding:0 4px env(safe-area-inset-bottom);
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;flex-wrap:nowrap;
+  background:var(--surface);border-top:1px solid var(--line);border-bottom:0;box-shadow:0 -6px 18px rgba(15,23,42,.08);
+}
+html.vista-celular nav.tabs button{
+  margin:0;top:0;padding:6px 0 7px;min-height:var(--nav-h);border:0;border-radius:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  font-size:.66rem;line-height:1.1;color:var(--ink-soft);font-weight:600;
+}
+html.vista-celular nav.tabs button .tab-txt{display:none;}
+html.vista-celular nav.tabs button .tab-corto{display:block;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+html.vista-celular nav.tabs button .tab-ico{display:grid;place-items:center;width:52px;height:30px;border-radius:999px;transition:background .15s ease;}
+html.vista-celular nav.tabs button .tab-ico svg{width:22px;height:22px;}
+html.vista-celular nav.tabs button.active{border:0;color:var(--brand-primary);font-weight:800;}
+html.vista-celular nav.tabs button.active .tab-ico{background:var(--accent-soft);color:#b45309;}
+html.vista-celular .toast{bottom:calc(var(--nav-h) + 14px + env(safe-area-inset-bottom));}
+html.vista-celular .site-footer{padding:6px 12px calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));font-size:.72rem;}
+
+/* Tarjetas y formularios: menos márgenes, todo al ancho de la pantalla. */
+html.vista-celular section.panel{padding-top:12px;}
+html.vista-celular .card{padding:14px;border-radius:12px;margin-bottom:12px;}
+html.vista-celular .card h2{font-size:1.04rem;margin-bottom:10px;}
+html.vista-celular .row{gap:8px;}
+html.vista-celular .card .row > .btn, html.vista-celular .card .row > label.filebtn{flex:1 1 auto;text-align:center;}
+html.vista-celular .field{margin-bottom:10px;}
+html.vista-celular .row > .field{flex:1 1 140px;min-width:0;}
+html.vista-celular .row > .field:has(input[type=datetime-local]){flex-basis:100%;}
+html.vista-celular input[type=text], html.vista-celular input[type=date], html.vista-celular input[type=search],
+html.vista-celular input[type=datetime-local], html.vista-celular textarea, html.vista-celular select{font-size:16px;border-radius:8px;width:100%;}
+html.vista-celular .grupo-selector select{flex:1 1 100%;}
+html.vista-celular .meta-fields .field{min-width:0;flex:1 1 100%;}
+html.vista-celular .hist-head{flex-wrap:wrap;gap:10px;margin-bottom:12px;}
+html.vista-celular .hist-group-field{width:100%;}
+html.vista-celular .hist-toolbar{gap:8px;}
+html.vista-celular .hist-toolbar > .field{flex:1 1 140px;min-width:0;}
+html.vista-celular .hist-toolbar > .btn{flex:1 1 auto;}
+html.vista-celular .hist-summary{grid-template-columns:repeat(2,minmax(0,1fr));}
+html.vista-celular .hist-actions .btn{flex:1 1 100%;}
+html.vista-celular .modal-fondo{align-items:flex-end;padding:0;}
+html.vista-celular .modal-caja{width:100%;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));}
+
+/* Textos de ayuda largos: 2 renglones y «ver más» (app.js les pone .ht-larga; al tocarlos se abren). */
+html.vista-celular .helptext.ht-larga{cursor:pointer;}
+html.vista-celular .helptext.ht-larga:not(.ht-abierta){position:relative;max-height:2.9em;overflow:hidden;}
+html.vista-celular .helptext.ht-larga:not(.ht-abierta)::after{
+  content:"ver más";position:absolute;right:0;bottom:0;padding-left:34px;font-weight:700;color:var(--justificada);
+  background:linear-gradient(90deg, rgba(255,255,255,0), var(--surface) 32px);
+}
+
+/* Grupos: nombre y botones en el mismo renglón. */
+html.vista-celular ul.estudiantes li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:8px 0;}
+html.vista-celular ul.estudiantes li .est-nombre{font-size:.92rem;line-height:1.25;}
+html.vista-celular ul.estudiantes li .est-nombre{grid-column:1;grid-row:1;}
+html.vista-celular ul.estudiantes li .est-acciones{grid-column:2;grid-row:1;gap:6px;}
+html.vista-celular ul.estudiantes li .est-mat{grid-column:1 / -1;grid-row:2;white-space:normal;}
+html.vista-celular ul.estudiantes li .est-mat:empty{display:none;}
+html.vista-celular ul.escuelas .escuela-entrar{flex:1 1 100%;}
+
+/* Pasar lista: la tarjeta del alumno cabe en la pantalla. */
+html.vista-celular .tarjeta{padding:22px 14px 16px;border-radius:14px;}
+html.vista-celular .tarjeta .nombre-grande{font-size:1.45rem;}
+html.vista-celular .tarjeta .num-lista{margin-bottom:18px;}
+html.vista-celular .btn-estado{min-height:60px;border-radius:12px;}
+html.vista-celular table.registro td{padding:8px 2px;}
+html.vista-celular td.estados{white-space:normal;}
+html.vista-celular .chip{margin-left:4px;min-width:38px;}
+
+/* Tablas de historial y calificaciones: se siguen desplazando de lado, con la columna de nombres más angosta. */
+html.vista-celular .table-scroll{max-height:72vh;border-radius:10px;-webkit-overflow-scrolling:touch;}
+html.vista-celular table.matriz{font-size:.8rem;}
+html.vista-celular table.matriz th, html.vista-celular table.matriz td{padding:7px 8px;}
+html.vista-celular table.matriz th:first-child, html.vista-celular table.matriz td:first-child{width:132px;min-width:132px;max-width:132px;}
+html.vista-celular table.matriz.calif th:first-child, html.vista-celular table.matriz.calif td:first-child{width:118px;min-width:118px;max-width:118px;}
+html.vista-celular table.matriz.calif input.calif-input{width:46px;min-height:30px;font-size:.82rem;}
+
+/* Tablas que en el celular se dibujan como tarjetas (Resultados, «En vivo» de Resultados y de Exámenes).
+   Cada celda trae su papel: tj-titulo (nombre), tj-lado (dato principal, a la derecha), tj-ancho (renglón completo),
+   tj-meta (datos chicos en un renglón; data-l = etiqueta) y tj-accion (botón). */
+html.vista-celular .table-scroll:has(> table.tarjetas){max-height:none;overflow:visible;border:0;}
+html.vista-celular table.tarjetas, html.vista-celular table.tarjetas tbody{display:block;width:100%;}
+html.vista-celular table.tarjetas thead{display:none;}
+html.vista-celular table.tarjetas tr{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;padding:11px 12px;margin-bottom:8px;
+  border:1px solid var(--line);border-radius:12px;background:var(--surface);
+}
+html.vista-celular table.tarjetas td{
+  display:block;position:static;border:0;padding:0;margin:0;background:none;text-align:left;white-space:normal;
+  width:auto;min-width:0;max-width:none;overflow:visible;font-size:.84rem;
+}
+html.vista-celular table.tarjetas td.tj-titulo{flex:1 1 55%;order:1;font-weight:700;font-size:.92rem;line-height:1.25;}
+html.vista-celular table.tarjetas td.tj-lado{flex:0 0 auto;order:2;margin-left:auto;font-weight:700;}
+html.vista-celular table.tarjetas td.tj-ancho{flex:1 1 100%;order:3;}
+html.vista-celular table.tarjetas td.tj-meta{flex:0 0 auto;order:4;font-size:.76rem;color:var(--ink-soft);}
+html.vista-celular table.tarjetas td.tj-meta[data-l]::before{content:attr(data-l) " ";font-weight:600;}
+html.vista-celular table.tarjetas td.tj-accion{order:5;margin-left:auto;}
+html.vista-celular table.tarjetas td.tj-botones{order:6;}
+html.vista-celular table.tarjetas td.tj-botones:empty{display:none;}
+html.vista-celular table.tarjetas tr.fila-remedial{background:#fef2f2;}
+
+/* Exámenes. */
+html.vista-celular .exa-tabs{display:flex;width:100%;}
+html.vista-celular .exa-tab{flex:1;}
+html.vista-celular .exa-filtros{grid-template-columns:1fr;}
+html.vista-celular .exa-chips{flex-wrap:nowrap;overflow-x:auto;margin-right:-14px;padding-right:14px;scrollbar-width:none;}
+html.vista-celular .exa-chips::-webkit-scrollbar{display:none;}
+html.vista-celular .exa-chip{flex:0 0 auto;}
+html.vista-celular .exa-grupo{margin-top:18px;}
+html.vista-celular .exa-item{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;padding:12px 2px;}
+html.vista-celular .exa-item-acciones{grid-column:1 / -1;}
+html.vista-celular .exa-item-acciones .btn{flex:1 1 0;padding:8px 6px;}
+html.vista-celular .exa-cabecera{align-items:flex-start;}
+html.vista-celular .exa-cabecera > .row{width:100%;}
+html.vista-celular .exa-cabecera > .row > .btn{flex:1 1 0;padding:9px 8px;font-size:.88rem;}
+html.vista-celular .exa-ed-dos{grid-template-columns:1fr;}
+html.vista-celular .viv-acciones{width:100%;margin-top:6px;}
+html.vista-celular .viv-acciones .btn{flex:1 1 0;}
+html.vista-celular table.viv-tabla td.tj-titulo .viv-sub{font-weight:400;}
+html.vista-celular .viv-confirmar{position:sticky;top:8px;z-index:5;box-shadow:0 8px 24px rgba(15,23,42,.15);}
+
+/* Ciclo escolar. */
+html.vista-celular .ciclo-conteos{grid-template-columns:1fr 1fr;}

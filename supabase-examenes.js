@@ -1391,18 +1391,19 @@
       return (VIVO_ORDEN[x.estado] || 99) - (VIVO_ORDEN[y.estado] || 99) || String(x.grupo).localeCompare(String(y.grupo)) || String(x.nombre).localeCompare(String(y.nombre), 'es');
     });
     if (!vis.length) { nodo.appendChild(h('p', { 'class': 'empty', text: filas.length ? 'Nadie en este filtro.' : 'Nadie tiene acceso a este examen todavía. Asigna alumnos en «Ajustes».' })); return; }
-    var tabla = h('table', { 'class': 'viv-tabla' });
+    var tabla = h('table', { 'class': 'viv-tabla tarjetas' });
     tabla.appendChild(h('thead', {}, [h('tr', {}, [h('th', { text: 'Alumno' }), h('th', { text: 'Grupo' }), h('th', { text: 'Estado' }), h('th', { text: 'Avance / resultado' }), h('th', { text: 'Salidas' }), h('th', { text: 'Acciones' })])]));
     var tb = h('tbody');
     vis.forEach(function (f) {
       var sal = Number(f.salidas || 0);
+      // Las clases tj-* solo cambian algo en la vista de celular (cada alumno se dibuja como tarjeta; ver styles.css).
       tb.appendChild(h('tr', {}, [
-        h('td', {}, [h('div', { text: f.nombre, style: 'font-weight:600' }), h('div', { 'class': 'viv-sub', text: f.matricula + (f.asignado ? ' · asignado' : '') })]),
-        h('td', { text: f.grupo || '' }),
-        h('td', {}, [h('span', { 'class': 'viv-estado viv-' + f.estado, text: VIVO_TEXTO[f.estado] || f.estado })]),
-        h('td', { text: detalleVivo(f, d, v.recibido || Date.now()) }),
-        h('td', {}, [h('span', { 'class': 'viv-salidas' + (sal > 0 ? ' alerta' : '') + (sal >= d.max_salidas ? ' max' : ''), text: sal + ' / ' + d.max_salidas })]),
-        h('td', {}, [h('div', { 'class': 'viv-acciones' }, accionesDeFila(f).map(function (k) {
+        h('td', { 'class': 'tj-titulo' }, [h('div', { text: f.nombre, style: 'font-weight:600' }), h('div', { 'class': 'viv-sub', text: f.matricula + (f.asignado ? ' · asignado' : '') })]),
+        h('td', { 'class': 'tj-meta', 'data-l': 'Grupo', text: f.grupo || '' }),
+        h('td', { 'class': 'tj-lado' }, [h('span', { 'class': 'viv-estado viv-' + f.estado, text: VIVO_TEXTO[f.estado] || f.estado })]),
+        h('td', { 'class': 'tj-ancho', text: detalleVivo(f, d, v.recibido || Date.now()) }),
+        h('td', { 'class': 'tj-meta', 'data-l': 'Salidas' }, [h('span', { 'class': 'viv-salidas' + (sal > 0 ? ' alerta' : '') + (sal >= d.max_salidas ? ' max' : ''), text: sal + ' / ' + d.max_salidas })]),
+        h('td', { 'class': 'tj-ancho tj-botones' }, [h('div', { 'class': 'viv-acciones' }, accionesDeFila(f).map(function (k) {
           var a = VIVO_ACCIONES[k];
           var b = boton(k === 'devolver' && f.estado === 'bloqueado' ? 'Devolver acceso' : a.texto, (a.clase ? a.clase + ' ' : '') + 'exa-mini', function () { pedirAccionVivo(k, f); });
           b.disabled = !!v.ejecutando;

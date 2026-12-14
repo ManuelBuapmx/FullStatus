@@ -155,6 +155,18 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## Vista de celular (APK de Admin)
+
+Desde el 14/dic/2026 el APK de Admin ya no dibuja la pantalla de escritorio encogida: usa el ancho real del teléfono (`meta viewport` `width=device-width` en `index.html`). En pantallas de hasta 760 px **fuera de la app de Windows** (APK y navegador) `index.html` pone la clase `html.vista-celular` y `styles.css` (bloque «VISTA DE CELULAR») cambia:
+
+- **Pestañas** en una barra fija abajo con ícono y nombre corto (Grupos, Lista, Historial, Calif., Resultados, Exámenes); al cambiar de pestaña se sube al inicio.
+- **Encabezado compacto**: logo, escuela, estado y el botón «☁ Alumnos» (app.js lo mueve al encabezado; en Windows sigue flotando abajo a la izquierda).
+- **Tarjetas** con menos margen, botones de una fila repartidos al ancho, campos a lo ancho y cuadros de diálogo que salen de abajo.
+- **Tablas como tarjetas**: Resultados, «En vivo» de Resultados y «En vivo» de Exámenes (clase `tarjetas` y celdas `tj-titulo`, `tj-lado`, `tj-ancho`, `tj-meta` con `data-l`, `tj-accion`, `tj-botones`). Historial y Calificaciones siguen siendo tablas que se desplazan de lado, con la columna de nombres más angosta.
+- **Textos de ayuda largos** (más de 170 caracteres) en 2 renglones con «ver más»; al tocarlos se abren o se cierran (app.js, sección «VISTA DE CELULAR»).
+
+En la app de Windows `html.vista-celular` nunca se pone, aunque la ventana se haga angosta, así que se ve igual que antes (comprobado con capturas antes/después).
+
 ## Flujo de uso
 
 1. **Grupos:** cargar el archivo institucional desde Drive (queda guardado en el dispositivo).
@@ -164,6 +176,12 @@ Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombr
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-14 12:00 (México) — APK de Admin con vista de celular (Windows sin cambios)
+- **Pedido:** «La APK de admin está horrible, yo quería que la adaptaras a vista de celular».
+- **Causa:** el APK le ponía a la página un `meta viewport` de 1100 px y Android la encogía para que cupiera: todo se veía diminuto y había que hacer zoom.
+- **Cambio:** `index.html` (meta viewport `width=device-width`, clase `vista-celular` fuera de Electron, íconos y nombres cortos de las pestañas), `styles.css` (bloque «VISTA DE CELULAR»), `app.js` (tarjetas en Resultados, «☁ Alumnos» en el encabezado, «ver más» en textos largos, subir al inicio al cambiar de pestaña) y `supabase-examenes.js` (tarjetas en «En vivo»). En el repo del APK: `preparar-www.cjs` ya no fuerza el ancho de 1100 px y Capacitor deja libres las barras del sistema (`adjustMarginsForEdgeToEdge: auto`). Ver la sección «Vista de celular (APK de Admin)».
+- **Probado** en Chrome simulando un teléfono de 390 px: las 6 pestañas, Ajustes, En vivo con su confirmación, Subir examen, Resultados, «ver más», cambio de pestaña y que la barra de abajo no tape el contenido; sin errores. En escritorio (1300 px) las capturas antes/después son iguales salvo las horas.
 
 ### 2026-12-14 11:25 (México) — Exámenes: expulsar, borrar resultado, quitar/dar acceso, «No presentó», examen vacío y siguiente extraordinario automático (Windows + APK)
 - **Pedido:** «Los cambios y configuraciones yo los quiero realizar desde la app, no tener que abrir a cada rato a Claude para pedir ayuda». Lo que faltaba en la app: crear un examen vacío, que el siguiente extraordinario se cree y se asigne solo, marcar 0 / No presentó, expulsar / borrar resultado / quitar acceso y borrar un resultado viejo.
