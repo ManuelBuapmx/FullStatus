@@ -165,7 +165,7 @@ Desde el 14/dic/2026 el APK de Admin ya no dibuja la pantalla de escritorio enco
 - **Tablas como tarjetas**: Resultados, «En vivo» de Resultados y «En vivo» de Exámenes (clase `tarjetas` y celdas `tj-titulo`, `tj-lado`, `tj-ancho`, `tj-meta` con `data-l`, `tj-accion`, `tj-botones`). Historial y Calificaciones siguen siendo tablas que se desplazan de lado, con la columna de nombres más angosta.
 - **Textos de ayuda largos** (más de 170 caracteres) en 2 renglones con «ver más»; al tocarlos se abren o se cierran (app.js, sección «VISTA DE CELULAR»).
 
-En la app de Windows `html.vista-celular` nunca se pone, aunque la ventana se haga angosta, así que se ve igual que antes (comprobado con capturas antes/después).
+Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: número de compilación y commit de FullStatus), para saber cuál está instalada. En la app de Windows `html.vista-celular` nunca se pone, aunque la ventana se haga angosta, así que se ve igual que antes (comprobado con capturas antes/después).
 
 ## Flujo de uso
 

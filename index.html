@@ -65,6 +65,14 @@
 </main>
 
 <footer class="site-footer">FullStatus™ • Desarrollado por Prismal Mesh © 2026</footer>
+<script>
+  // PRISMAL MESH (14/dic/2026): en el APK de Admin se muestra al pie qué compilación está instalada (la escribe
+  // scripts/preparar-www.cjs del repo FullStatus-Admin-Android en <meta name="fullstatus-apk">). En Windows no existe.
+  (function () {
+    var m = document.querySelector('meta[name="fullstatus-apk"]'), f = document.querySelector(".site-footer");
+    if (m && f) f.textContent += " · " + m.getAttribute("content");
+  })();
+</script>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
