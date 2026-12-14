@@ -155,6 +155,17 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## Sincronización entre equipos (Windows ↔ APK de Admin)
+
+Desde el 14/dic/2026 los grupos de una escuela se comparten entre la app de Windows y el APK de Admin por Supabase (sección «SINCRONIZACIÓN ENTRE EQUIPOS» de `app.js`; tarjeta «Sincronización con tus otros equipos» en Grupos). Necesita la sesión de administrador de «☁ Alumnos» en cada equipo.
+
+- **Qué viaja:** por grupo, el grupo (alumnos, unidades, materia, profesor…) con sus asistencias, justificantes, fechas vacías y calificaciones capturadas. **No viaja:** el grupo activo de cada equipo, las pestañas por eliminar del Excel, la copia local del Excel ni la escuela elegida.
+- **Supabase:** tabla `admin_sync` (escuela + grupo_id, `datos` jsonb, `borrado`, `version` de la secuencia `admin_sync_version_seq`; RLS sin políticas, solo por RPC), `admin_sync_leer(p_escuela, p_desde)`, `admin_sync_guardar(p_escuela, p_cambios, p_equipo)` (rechaza con «conflicto» si la versión que el equipo conocía ya no es la actual) y `admin_sync_borrar_todo()` (lo llama el cierre de ciclo). La escuela es su id (`principal`).
+- **Cuándo:** al abrir (1.5 s), 2.5 s después de cada cambio guardado, cada 45 s con la app a la vista, al volver internet, al iniciar sesión y con «Sincronizar ahora».
+- **Cómo decide:** cada equipo guarda en `fullstatusSync_v1` la huella (JSON con llaves ordenadas) y la versión de lo último sincronizado por grupo. Si su copia cambió, la sube; si cambió en la nube, la baja. Si cambió en los dos lados a la vez, combina (lo que solo está en un lado se conserva; si un mismo dato difiere, gana el equipo que combina; alumnos y unidades se juntan por id) y vuelve a subir. Un grupo eliminado se marca «borrado» y los demás equipos lo quitan; si en un lado se borró y en el otro se editó, se conserva. Si un equipo se queda sin ningún grupo, no borra nada en la nube: vuelve a traer todo.
+- **Excel:** lo que llega a Windows desde otro equipo se marca para el Excel de Drive (`state.gruposExcelPendientes`: se escriben esas hojas además la del grupo activo en la siguiente sincronización con Drive) y un grupo eliminado en el celular también se quita del Excel, igual que al eliminarlo en Windows.
+- **APK:** sin Google Drive (Google no permite su inicio de sesión dentro de la app): no muestra los botones de Drive, no marca «cambios sin guardar en Drive» y la tarjeta «Grupos institucionales» explica que los grupos llegan de Windows. Los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) solo corren en Windows.
+
 ## Vista de celular (APK de Admin)
 
 Desde el 14/dic/2026 el APK de Admin ya no dibuja la pantalla de escritorio encogida: usa el ancho real del teléfono (`meta viewport` `width=device-width` en `index.html`). En pantallas de hasta 760 px **fuera de la app de Windows** (APK y navegador) `index.html` pone la clase `html.vista-celular` y `styles.css` (bloque «VISTA DE CELULAR») cambia:
@@ -176,6 +187,12 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-14 12:30 (México) — Sincronización entre Windows y el APK de Admin
+- **Pedido:** «¿Y para que se vea todo?» (en el APK no aparecían los grupos). Decisión del profesor: sincronizar en **ambos sentidos** (lo que se haga en el celular regresa a Windows y de ahí al Excel).
+- **Supabase** (migraciones `admin_sync_entre_equipos` y `admin_sync_borrar_todo_al_cerrar_ciclo`): tabla `admin_sync` y RPC `admin_sync_leer`, `admin_sync_guardar`, `admin_sync_borrar_todo`.
+- **App:** sección «SINCRONIZACIÓN ENTRE EQUIPOS» en `app.js`, tarjeta en Grupos, aviso en las pestañas sin grupos del celular, hojas extra para el Excel en Windows, el cierre de ciclo borra también los grupos compartidos, y en el APK se ocultan los botones de Drive. `supabase-asistencias.js` avisa al iniciar sesión (`fullstatus-sesion-iniciada`) para traer los grupos en ese momento. Ver la sección «Sincronización entre equipos».
+- **Probado:** RPC contra la base real en una transacción revertida (sin sesión se niega, alta, conflicto, actualización, borrado, lectura desde una versión). En la app, un Windows y un celular (el `www` real del APK) contra un Supabase simulado: Windows sube sus grupos al abrir; el celular los recibe con asistencias y calificaciones; el celular pasa lista y Windows lo recibe y lo marca para el Excel; cambios a la vez en los dos (justificante en Windows sin red + alumno nuevo en el celular) se combinan en ambos; borrar el 10B en Windows lo quita del celular; un celular sin datos locales los vuelve a traer sin borrar nada en la nube; equipos sin cambios no vuelven a subir nada. El cierre de ciclo sigue funcionando.
 
 ### 2026-12-14 12:00 (México) — APK de Admin con vista de celular (Windows sin cambios)
 - **Pedido:** «La APK de admin está horrible, yo quería que la adaptaras a vista de celular».

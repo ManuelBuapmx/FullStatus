@@ -165,6 +165,8 @@
   // Sin escuela elegida en esta sesión: se muestra la pantalla de inicio y no se arranca la app.
   if(!escuelaActual){ mostrarSelectorEscuelas(); return; }
   var SUF = sufijoEscuela(escuelaActual);
+  // APK de Admin (lo marca scripts/preparar-www.cjs del repo FullStatus-Admin-Android): sin Google Drive.
+  var ES_APK = !!document.querySelector('meta[name="fullstatus-plataforma"]');
   var STORAGE_KEY = "listaAsistenciaData_v2" + SUF;
   var PENDIENTES_KEY = "listaAsistenciaCambiosPendientes_v1" + SUF;
   var CACHE_KEY = "institucional" + SUF;
@@ -238,13 +240,13 @@
     var datos = JSON.stringify(state);
     function escribir(){
       localStorage.setItem(STORAGE_KEY, datos);
-      if(markPending !== false){
+      if(markPending !== false && !ES_APK){   // en el APK no hay Drive: lo sube Windows al recibirlo
         cambiosPendientes = true;
         localStorage.setItem(PENDIENTES_KEY, "1");
         if(document.getElementById("connText")) updateConn();
       }
     }
-    try{ escribir(); guardadoFallido = false; return; }
+    try{ escribir(); guardadoFallido = false; programarSyncEquipos(); return; }
     catch(e){}
     // Sin espacio: se liberan las copias de datos ilegibles (ver loadState) y se reintenta una vez.
     try{
@@ -252,6 +254,7 @@
         .forEach(function(k){ localStorage.removeItem(k); });
       escribir();
       guardadoFallido = false;
+      programarSyncEquipos();
       return;
     }catch(e){}
     guardadoFallido = true;
@@ -411,7 +414,9 @@
   // del 10B) son del ciclo Septiembre–Diciembre 2026. En cuanto este equipo cierra (o limpia) un ciclo ya no se aplican:
   // si no, se meterían en los grupos nuevos que se llamen igual (7A, 10A, 10B).
   var _cambioNombres = false;
-  if(!leerCicloLocal()){
+  // PRISMAL MESH (14/dic/2026): solo en la app de Windows. El celular recibe estos grupos ya corregidos por la sincronización
+  // entre equipos; si los aplicara también, volvería a agregar alumnos que en Windows se quitaron a mano.
+  if(!leerCicloLocal() && document.documentElement.classList.contains("is-electron")){
     if(corregirNombres7A(state)) _cambioNombres = true;
     if(agregarAltasRoster(state)) _cambioNombres = true;
     if(definirUnidades10B(state)) _cambioNombres = true;
@@ -454,7 +459,7 @@
   var driveFileId = localStorage.getItem(DRIVE_FILE_KEY) || GOOGLE_SHEET_ID;
   var driveTokenClient = null;
   var drivePendingAction = null;
-  var cambiosPendientes = localStorage.getItem(PENDIENTES_KEY) === "1";
+  var cambiosPendientes = !ES_APK && localStorage.getItem(PENDIENTES_KEY) === "1";
   var sincronizando = false;
 
   function grupoActivo(){ return state.grupos.find(function(g){ return g.id === state.grupoActivoId; }) || null; }
@@ -639,13 +644,26 @@
   // GRUPOS
   // =========================================================
   function botonActualizarDrive(){
+    if(ES_APK) return "";   // en el celular el Excel de Drive lo actualiza la app de Windows (sincronización entre equipos)
     return '<button class="btn" id="btnActualizarDrive">'+(driveFileId ? "Actualizar en Google Drive" : "Guardar en Google Drive")+'</button>';
   }
 
+  // Sin grupos en este equipo. En el celular los grupos llegan solos de Windows (sincronización entre equipos).
+  function htmlSinGrupos(){
+    var html = '<div class="card"><p class="empty" style="padding-bottom:6px;">Primero crea o importa un grupo en la pestaña "Grupos".</p>';
+    if(!ES_WINDOWS) html += '<p class="helptext" style="margin-top:0;">¿Ya tienes tus grupos en la app de Windows? Inicia sesión en «☁ Alumnos» y se traen solos (la app de Windows debe estar actualizada y haberse abierto con sesión).</p><p id="syncEstadoTxt" class="helptext" style="font-weight:600;">' + esc(textoSync()) + '</p>';
+    return html + '</div>';
+  }
   function renderGrupos(){
     var html = "";
 
     html += htmlAvisosCiclo();   // ciclo recién cerrado / este equipo tiene grupos de un ciclo ya cerrado
+    html += htmlSyncEquipos();   // sincronización con los otros equipos (Windows ↔ celular)
+    // APK de Admin: Google no permite su inicio de sesión dentro de la app, así que el Excel de Drive se maneja desde
+    // Windows; aquí los grupos llegan (y regresan) por la sincronización entre equipos.
+    if(ES_APK){
+      html += '<div class="card"><h2>Grupos institucionales</h2><p class="helptext" style="margin-top:0;">En el celular tus grupos llegan de la app de Windows y lo que cambies aquí regresa a Windows, que lo sube al Excel de Drive. Para cargar grupos nuevos del Excel usa la app de Windows.</p></div>';
+    } else {
     html += '<div class="card">';
     html += "<h2>Grupos institucionales</h2>";
     html += '<p class="helptext" style="margin-top:0;">El archivo se carga una vez y queda disponible en este dispositivo. Sin conexión, tus cambios se guardan localmente y se sincronizan al volver internet.</p>';
@@ -657,6 +675,7 @@
     }
     html += htmlExcelEscuela();
     html += "</div>";
+    }
 
     html += '<div class="card">';
     html += "<h2>Tus grupos</h2>";
@@ -867,7 +886,7 @@
 
   function renderPasar(){
     var g = grupoActivo();
-    if(!g) return '<div class="card"><p class="empty">Primero crea o importa un grupo en la pestaña "Grupos".</p></div>';
+    if(!g) return htmlSinGrupos();
     if(g.estudiantes.length === 0) return '<div class="card">'+renderSelectorGrupoPasar(g)+'<p class="empty">"'+esc(g.nombre)+'" todavía no tiene estudiantes. Agrégalos en la pestaña "Grupos".</p></div>';
 
     // Solo lectura: la fecha se crea hasta que se marca al primer alumno.
@@ -1172,7 +1191,7 @@
   // =========================================================
   function renderHistorial(){
     var g = grupoActivo();
-    if(!g) return '<div class="card"><p class="empty">Primero crea o importa un grupo en la pestaña "Grupos".</p></div>';
+    if(!g) return htmlSinGrupos();
 
     var todasFechas = fechasDelGrupo(g.id);
     var fechas = fechasFiltradas(g, todasFechas);
@@ -1631,6 +1650,12 @@
 
     var grupoSeleccionado = grupoActivo();
     var gruposASincronizar = grupoSeleccionado ? [grupoSeleccionado] : [];
+    // PRISMAL MESH (14/dic/2026): además del grupo activo, los grupos que cambiaron en otro equipo (sincronización entre
+    // equipos) y todavía no se han escrito en el Excel.
+    (state.gruposExcelPendientes || []).forEach(function(gid){
+      var gx = state.grupos.find(function(x){ return x.id === gid; });
+      if(gx && gruposASincronizar.indexOf(gx) < 0) gruposASincronizar.push(gx);
+    });
 
     // Pestañas de grupos eliminados en la app; nunca se toca la hoja "Plantilla".
     var hojasEliminadas = [];
@@ -2361,16 +2386,18 @@
     cambiosPendientes = false;
     localStorage.removeItem(PENDIENTES_KEY);
     updateConn();
-    if(state.hojasPorEliminar && state.hojasPorEliminar.length){ state.hojasPorEliminar = []; saveState(false); }
+    if((state.hojasPorEliminar && state.hojasPorEliminar.length) || (state.gruposExcelPendientes && state.gruposExcelPendientes.length)){
+      state.hojasPorEliminar = []; state.gruposExcelPendientes = []; saveState(false);
+    }
   }
   function sincronizarPendientes(){
-    if(!navigator.onLine || !cambiosPendientes) return;
+    if(ES_APK || !navigator.onLine || !cambiosPendientes) return;   // en el APK no hay Drive (lo sube Windows)
     iniciarGoogleDrive(function(accessToken){
       guardarEnGoogleDrive(accessToken).then(function(ok){ if(ok) marcarSincronizado(); });
     });
   }
   function autoSincronizarCambios(){
-    if(!cambiosPendientes) return;
+    if(ES_APK || !cambiosPendientes) return;
     if(!navigator.onLine){
       showToast("Sin conexión: se guardó en este dispositivo y se subirá a Drive automáticamente cuando vuelva internet.");
       return;
@@ -2649,7 +2676,7 @@
   }
   function guardarCalificaciones(){
     if(cicloLimpiando) return;
-    try{ localStorage.setItem(CALIF_KEY, JSON.stringify(califDatos)); }
+    try{ localStorage.setItem(CALIF_KEY, JSON.stringify(califDatos)); programarSyncEquipos(); }
     catch(e){ showToast("No se pudieron guardar las calificaciones en este equipo."); }
   }
 
@@ -3533,7 +3560,7 @@
   }
   function renderCalificaciones(){
     var g = grupoActivo();
-    if(!g) return '<div class="card"><p class="empty">Primero crea o importa un grupo en la pestaña "Grupos".</p></div>';
+    if(!g) return htmlSinGrupos();
     var unidades = unidadesDelGrupo(g);
     var unidad = unidadCalifActual(g);
     var html = '<div class="card compacta">';
@@ -4060,6 +4087,9 @@
       if(res && res.sinSesion) throw new Error("Inicia sesión en ☁ Alumnos (administrador) para cerrar el ciclo.");
       if(!res || !res.id) throw new Error("Supabase no confirmó el cierre del ciclo.");
       // Supabase ya quedó cerrado: desde aquí este equipo se limpia y se recarga pase lo que pase.
+      // Los grupos compartidos con los otros equipos (sincronización) también se quitan, para que el celular no los conserve.
+      try{ await api.rpc("admin_sync_borrar_todo", {}); }catch(eSync){}
+      try{ Object.keys(localStorage).filter(function(k){ return k.indexOf("fullstatusSync_v1") === 0; }).forEach(function(k){ localStorage.removeItem(k); }); }catch(eSync2){}
       var excels = escuelas.map(function(e){ return e.driveFileId; }).filter(Boolean);
       if(excelNuevo) await cambiarExcelEscuela(escuelaActual.id, excelNuevo);
       await limpiarEquipo(function(){ return true; });
@@ -5092,6 +5122,7 @@
     caja.classList.toggle("offline", !enLinea);
     caja.classList.toggle("pendiente", enLinea && cambiosPendientes);
     caja.classList.toggle("sincronizando", enLinea && sincronizando);
+    if(ES_APK){ txt.textContent = enLinea ? "En línea · se comparte con tus equipos" : "Sin conexión · se guarda en el celular"; return; }
     if(enLinea && sincronizando){ txt.textContent = "Sincronizando con Drive…"; return; }
     if(!enLinea) txt.textContent = cambiosPendientes ? "Sin conexión · cambios sin guardar en Drive" : "Sin conexión · tus datos se guardan en este equipo";
     else txt.textContent = cambiosPendientes ? "En línea · cambios sin guardar en Drive" : "En línea · todo guardado";
@@ -5133,6 +5164,270 @@
       document.title = "FullStatus — " + escuelaActual.nombre;
     });
   })();
+  // =========================================================
+  // SINCRONIZACIÓN ENTRE EQUIPOS (14/dic/2026, PRISMAL MESH)
+  // =========================================================
+  // Windows y el APK de Admin comparten sus grupos por Supabase (tabla admin_sync, RPC admin_sync_leer / admin_sync_guardar,
+  // solo con la sesión de administrador de «☁ Alumnos»). La unidad es el GRUPO: el grupo (lista de alumnos, unidades,
+  // materia...) + sus asistencias, justificantes, fechas vacías y calificaciones capturadas. Cada equipo recuerda la huella
+  // de lo último que sincronizó por grupo (syncMeta): si su copia cambió, la sube; si cambió en la nube, la baja. Si
+  // cambió en los dos lados a la vez, se combinan (lo que solo está en un lado se conserva; si una misma celda difiere,
+  // gana este equipo) y se vuelve a subir. Lo que llega de otro equipo a Windows se marca para subirse al Excel de Drive.
+  // No se sincroniza: el grupo activo de cada equipo, las pestañas por eliminar del Excel ni la copia local del Excel.
+  var ES_WINDOWS = document.documentElement.classList.contains("is-electron");
+  // La escuela se identifica por su id, el mismo en todos los equipos («principal»; ver la tabla escuelas de Supabase).
+  var SYNC_ESCUELA = String(escuelaActual.id || "principal");
+  var SYNC_META_KEY = "fullstatusSync_v1" + SUF;
+  var SYNC_EQUIPO_KEY = "fullstatusEquipo_v1";
+  var SYNC_CADA_MS = 45000;
+  var SYNC_LOTE_BYTES = 700000;
+  var syncMeta = leerSyncMeta();
+  var syncEstado = {estado: "idle", msg: "", ultima: 0, enCurso: false, otraVez: false, timer: null, renderPendiente: false};
+
+  function leerSyncMeta(){
+    try{
+      var m = JSON.parse(localStorage.getItem(SYNC_META_KEY) || "null");
+      if(m && typeof m === "object" && m.grupos && typeof m.grupos === "object") return {version: Number(m.version) || 0, grupos: m.grupos};
+    }catch(e){}
+    return {version: 0, grupos: {}};
+  }
+  function guardarSyncMeta(){ try{ localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta)); }catch(e){} }
+  function equipoSync(){
+    var e = null;
+    try{ e = localStorage.getItem(SYNC_EQUIPO_KEY); }catch(x){}
+    if(!e){
+      var tipo = ES_WINDOWS ? "Windows" : (document.querySelector('meta[name="fullstatus-plataforma"]') ? "Celular" : "Navegador");
+      e = tipo + " " + uid();
+      try{ localStorage.setItem(SYNC_EQUIPO_KEY, e); }catch(x){}
+    }
+    return e;
+  }
+  // JSON con las llaves ordenadas: la misma información da siempre el mismo texto (y la misma huella).
+  function jsonEstable(v){
+    if(v === null || v === undefined || typeof v !== "object") return JSON.stringify(v === undefined ? null : v);
+    if(Array.isArray(v)) return "[" + v.map(jsonEstable).join(",") + "]";
+    return "{" + Object.keys(v).sort().filter(function(k){ return v[k] !== undefined; }).map(function(k){ return JSON.stringify(k) + ":" + jsonEstable(v[k]); }).join(",") + "}";
+  }
+  function huellaTexto(s){
+    var h1 = 0x811c9dc5, h2 = 5381;
+    for(var i = 0; i < s.length; i++){
+      var c = s.charCodeAt(i);
+      h1 ^= c; h1 = Math.imul(h1, 16777619);
+      h2 = ((h2 << 5) + h2 + c) | 0;
+    }
+    return (h1 >>> 0).toString(36) + "-" + (h2 >>> 0).toString(36) + "-" + s.length.toString(36);
+  }
+  function paqueteGrupo(g){
+    var id = g.id;
+    return {
+      grupo: g,
+      asistencias: (state.asistencias || {})[id] || {},
+      justificantes: (state.justificantes || {})[id] || {},
+      fechasVacias: (state.fechasVacias || {})[id] || {},
+      calificaciones: califDatos[id] || null
+    };
+  }
+  function huellaGrupo(g){ return huellaTexto(jsonEstable(paqueteGrupo(g))); }
+  function aplicarPaquete(gid, p){
+    var g = p && p.grupo;
+    if(!g || typeof g !== "object") return false;
+    g.id = gid;
+    if(!Array.isArray(g.estudiantes)) g.estudiantes = [];
+    var i = state.grupos.findIndex(function(x){ return x.id === gid; });
+    if(i >= 0) state.grupos[i] = g; else state.grupos.push(g);
+    if(!state.asistencias) state.asistencias = {};
+    if(!state.justificantes) state.justificantes = {};
+    if(!state.fechasVacias) state.fechasVacias = {};
+    state.asistencias[gid] = p.asistencias && typeof p.asistencias === "object" ? p.asistencias : {};
+    state.justificantes[gid] = p.justificantes && typeof p.justificantes === "object" ? p.justificantes : {};
+    state.fechasVacias[gid] = p.fechasVacias && typeof p.fechasVacias === "object" ? p.fechasVacias : {};
+    if(p.calificaciones && typeof p.calificaciones === "object") califDatos[gid] = p.calificaciones; else delete califDatos[gid];
+    if(ES_WINDOWS){
+      if(!Array.isArray(state.gruposExcelPendientes)) state.gruposExcelPendientes = [];
+      if(state.gruposExcelPendientes.indexOf(gid) < 0) state.gruposExcelPendientes.push(gid);
+    }
+    if(!state.grupoActivoId || !state.grupos.some(function(x){ return x.id === state.grupoActivoId; })) state.grupoActivoId = state.grupos[0].id;
+    return true;
+  }
+  function quitarGrupoLocal(gid){
+    var g = state.grupos.find(function(x){ return x.id === gid; });
+    if(g && ES_WINDOWS && !esHojaPlantilla(g.nombre)){
+      if(!Array.isArray(state.hojasPorEliminar)) state.hojasPorEliminar = [];
+      state.hojasPorEliminar.push(g.nombre);
+    }
+    state.grupos = state.grupos.filter(function(x){ return x.id !== gid; });
+    if(state.asistencias) delete state.asistencias[gid];
+    if(state.justificantes) delete state.justificantes[gid];
+    if(state.fechasVacias) delete state.fechasVacias[gid];
+    delete califDatos[gid];
+    if(state.grupoActivoId === gid){ state.grupoActivoId = state.grupos.length ? state.grupos[0].id : null; pasarIndex = null; }
+  }
+  // Combina dos versiones del mismo grupo que cambiaron a la vez: nada que exista en un solo lado se pierde; si un mismo
+  // dato difiere, se queda el de este equipo. Las listas con id (alumnos, unidades) se juntan por id.
+  function combinarLocalPrimero(local, remoto){
+    if(local === undefined || local === null) return remoto;
+    if(remoto === undefined || remoto === null) return local;
+    if(Array.isArray(local) && Array.isArray(remoto)){
+      var conId = local.concat(remoto).every(function(x){ return x && typeof x === "object" && x.id !== undefined; });
+      if(!conId) return local;
+      var porId = {}, salida = [];
+      local.forEach(function(x){ porId[x.id] = true; });
+      local.forEach(function(x){
+        var r = remoto.find(function(y){ return y.id === x.id; });
+        salida.push(r ? combinarLocalPrimero(x, r) : x);
+      });
+      remoto.forEach(function(y){ if(!porId[y.id]) salida.push(y); });
+      return salida;
+    }
+    if(typeof local === "object" && typeof remoto === "object" && !Array.isArray(local) && !Array.isArray(remoto)){
+      var res = {};
+      Object.keys(remoto).forEach(function(k){ res[k] = remoto[k]; });
+      Object.keys(local).forEach(function(k){ res[k] = k in remoto ? combinarLocalPrimero(local[k], remoto[k]) : local[k]; });
+      return res;
+    }
+    return local;
+  }
+  function textoHoraSync(ts){ try{ return new Date(ts).toLocaleTimeString("es-MX", {hour: "numeric", minute: "2-digit"}); }catch(e){ return ""; } }
+  function textoSync(){
+    var s = syncEstado;
+    if(!navigator.onLine) return "Sin conexión: tus cambios se guardan en este equipo y se sincronizan al volver internet.";
+    if(s.enCurso) return "Sincronizando…";
+    if(s.estado === "sinSesion") return "Inicia sesión en «☁ Alumnos» (administrador) para sincronizar tus grupos con tus otros equipos.";
+    if(s.estado === "error") return "No se pudo sincronizar: " + s.msg + " Se reintenta solo.";
+    if(s.estado === "ok") return "Sincronizado a las " + textoHoraSync(s.ultima) + " · " + state.grupos.length + " grupo(s)." + (s.msg ? " " + s.msg : "");
+    return "Esperando la primera sincronización…";
+  }
+  function htmlSyncEquipos(){
+    var html = '<div class="card" id="cardSyncEquipos"><h2>Sincronización con tus otros equipos</h2>';
+    html += '<p class="helptext" style="margin-top:0;">Tus grupos, listas, asistencias y calificaciones se comparten entre la app de Windows y el APK de Admin (sesión de «☁ Alumnos»). Lo que cambies en uno aparece en el otro en menos de un minuto; lo que llega del celular a Windows se sube al Excel de Drive.</p>';
+    html += '<p id="syncEstadoTxt" style="margin:8px 0 10px;font-weight:600;">' + esc(textoSync()) + '</p>';
+    html += '<button class="btn secondary" id="btnSyncAhora">Sincronizar ahora</button></div>';
+    return html;
+  }
+  function pintarEstadoSync(){
+    var el = document.getElementById("syncEstadoTxt");
+    if(el) el.textContent = textoSync();
+  }
+  function hayCampoEnUso(){
+    var a = document.activeElement;
+    return !!(a && a.closest && a.closest("#panelContent") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  function redibujarTrasSync(){
+    // La pestaña Exámenes no usa estos datos: no se le interrumpe (vista En vivo, editor de preguntas...).
+    if(currentTab === "examenes"){ syncEstado.renderPendiente = false; return; }
+    if(hayCampoEnUso()){ syncEstado.renderPendiente = true; return; }
+    syncEstado.renderPendiente = false;
+    render();
+  }
+  document.addEventListener("focusout", function(){
+    if(!syncEstado.renderPendiente) return;
+    setTimeout(function(){ if(syncEstado.renderPendiente && !hayCampoEnUso()) redibujarTrasSync(); }, 300);
+  });
+  function programarSyncEquipos(){
+    if(!syncEstado || cicloLimpiando) return;
+    clearTimeout(syncEstado.timer);
+    syncEstado.timer = setTimeout(function(){ syncEquipos(); }, 2500);
+  }
+  async function syncEquipos(){
+    if(!syncEstado || cicloLimpiando) return;
+    if(syncEstado.enCurso){ syncEstado.otraVez = true; return; }
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc || !navigator.onLine){ pintarEstadoSync(); return; }
+    syncEstado.enCurso = true; pintarEstadoSync();
+    var recibidos = 0, enviados = 0;
+    try{
+      for(var vuelta = 0; vuelta < 3; vuelta++){
+        // Este equipo se quedó sin ningún grupo pero recuerda haber tenido: no se borra nada en la nube (podría ser una
+        // copia perdida); se vuelve a traer todo lo que haya en la nube.
+        if(state.grupos.length === 0 && Object.keys(syncMeta.grupos).length){ syncMeta = {version: 0, grupos: {}}; guardarSyncMeta(); }
+        // 1) Traer lo que cambió en la nube.
+        var leido = await api.rpc("admin_sync_leer", {p_escuela: SYNC_ESCUELA, p_desde: syncMeta.version});
+        if(leido && leido.sinSesion){ syncEstado.estado = "sinSesion"; return; }
+        var cambioLocal = false;
+        (leido.filas || []).forEach(function(f){
+          var gid = String(f.grupo_id), M = syncMeta.grupos[gid];
+          if(Number(f.version) > syncMeta.version) syncMeta.version = Number(f.version);
+          if(M && Number(M.v) === Number(f.version)) return;   // es lo que este mismo equipo subió: ya lo tiene
+          var L = state.grupos.find(function(x){ return x.id === gid; });
+          var hL = L ? huellaGrupo(L) : null;
+          var cambiado = L ? (!M || M.h !== hL) : !!M;
+          if(!f.borrado && L && f.datos && huellaTexto(jsonEstable(f.datos)) === hL){ syncMeta.grupos[gid] = {h: hL, v: f.version}; return; }   // mismo contenido
+          if(f.borrado){
+            if(L && cambiado){ syncMeta.grupos[gid] = {h: "conflicto", v: f.version}; }   // aquí se editó: se conserva y se vuelve a subir
+            else { if(L){ quitarGrupoLocal(gid); cambioLocal = true; recibidos++; } delete syncMeta.grupos[gid]; }
+          } else if(!cambiado || !L){
+            if(aplicarPaquete(gid, f.datos)){ cambioLocal = true; recibidos++; }
+            var g2 = state.grupos.find(function(x){ return x.id === gid; });
+            syncMeta.grupos[gid] = {h: g2 ? huellaGrupo(g2) : "", v: f.version};
+          } else {
+            var mezcla = combinarLocalPrimero(paqueteGrupo(L), f.datos || {});
+            aplicarPaquete(gid, JSON.parse(JSON.stringify(mezcla)));
+            syncMeta.grupos[gid] = {h: "conflicto", v: f.version};
+            cambioLocal = true; recibidos++;
+          }
+          if(Number(f.version) > syncMeta.version) syncMeta.version = Number(f.version);
+        });
+        if(Number(leido.version) > syncMeta.version) syncMeta.version = Number(leido.version);
+        guardarSyncMeta();
+        if(cambioLocal){
+          saveState(ES_WINDOWS);
+          guardarCalificaciones();
+        }
+        // 2) Subir lo que cambió en este equipo.
+        var cambios = [];
+        state.grupos.forEach(function(g){
+          var h = huellaGrupo(g), M = syncMeta.grupos[g.id];
+          if(!M || M.h !== h) cambios.push({grupo_id: g.id, datos: paqueteGrupo(g), version_esperada: M ? M.v : 0, _h: h});
+        });
+        if(state.grupos.length){
+          Object.keys(syncMeta.grupos).forEach(function(gid){
+            if(!state.grupos.some(function(g){ return g.id === gid; })) cambios.push({grupo_id: gid, borrado: true, version_esperada: syncMeta.grupos[gid].v});
+          });
+        }
+        var conflictos = 0;
+        while(cambios.length){
+          var lote = [], tam = 0;
+          while(cambios.length && (lote.length === 0 || tam + JSON.stringify(cambios[0].datos || {}).length < SYNC_LOTE_BYTES)){
+            var c = cambios.shift(); tam += JSON.stringify(c.datos || {}).length; lote.push(c);
+          }
+          var envio = lote.map(function(c){ return {grupo_id: c.grupo_id, datos: c.datos, borrado: !!c.borrado, version_esperada: c.version_esperada}; });
+          var res = await api.rpc("admin_sync_guardar", {p_escuela: SYNC_ESCUELA, p_cambios: envio, p_equipo: equipoSync()});
+          if(res && res.sinSesion){ syncEstado.estado = "sinSesion"; return; }
+          (Array.isArray(res) ? res : []).forEach(function(r){
+            var c = lote.find(function(x){ return x.grupo_id === r.grupo_id; });
+            if(!c) return;
+            if(r.ok){
+              if(c.borrado) delete syncMeta.grupos[c.grupo_id]; else syncMeta.grupos[c.grupo_id] = {h: c._h, v: r.version};
+              enviados++;
+            } else if(r.conflicto) conflictos++;
+          });
+          guardarSyncMeta();
+        }
+        if(!conflictos) break;   // con conflicto: otra vuelta (traer lo nuevo, combinar y subir)
+      }
+      syncEstado.estado = "ok"; syncEstado.msg = ""; syncEstado.ultima = Date.now();
+      if(recibidos){
+        syncEstado.msg = "Llegaron cambios de " + recibidos + " grupo(s).";
+        redibujarTrasSync();
+        if(ES_WINDOWS && cambiosPendientes) autoSincronizarCambios();
+      }
+    }catch(e){
+      syncEstado.estado = "error"; syncEstado.msg = (e && e.message) || String(e);
+    }finally{
+      syncEstado.enCurso = false;
+      pintarEstadoSync();
+      if(syncEstado.otraVez){ syncEstado.otraVez = false; programarSyncEquipos(); }
+    }
+  }
+  setInterval(function(){ if(!document.hidden && navigator.onLine) syncEquipos(); }, SYNC_CADA_MS);
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) programarSyncEquipos(); });
+  window.addEventListener("online", function(){ programarSyncEquipos(); });
+  window.addEventListener("fullstatus-sesion-iniciada", function(){ syncEstado.estado = "idle"; syncEquipos(); });
+  document.addEventListener("click", function(ev){
+    var b = ev.target && ev.target.closest ? ev.target.closest("#btnSyncAhora") : null;
+    if(b) syncEquipos();
+  });
+
   // =========================================================
   // VISTA DE CELULAR (14/dic/2026, PRISMAL MESH)
   // =========================================================
@@ -5176,6 +5471,7 @@
     // Tras cerrar el ciclo la recarga conserva el desplazamiento (el botón estaba abajo): se sube para ver el aviso.
     if(leerCicloRecien()) setTimeout(function(){ window.scrollTo(0, 0); }, 80);
     setTimeout(revisarCicloRemoto, 2500);
+    setTimeout(syncEquipos, 1500);   // sincronización con los otros equipos (Windows ↔ celular)
     sincronizarPendientes();
     // Calificaciones oficiales de la escuela: se aplican solas al abrir (espera un momento a que la sesión esté lista).
     setTimeout(function(){ aplicarOficialesAutomatico(true); }, 4000);

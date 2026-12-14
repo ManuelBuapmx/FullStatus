@@ -221,6 +221,8 @@
   async function iniciarSesion(correo, contrasena) {
     await pedirTokens('password', { email: correo, password: contrasena });
     await guardarCredenciales(correo, contrasena);
+    // PRISMAL MESH (14/dic/2026): avisa a app.js para que traiga en ese momento los grupos de los otros equipos.
+    try { window.dispatchEvent(new Event('fullstatus-sesion-iniciada')); } catch (e) { /* nada */ }
   }
 
   function cerrarSesion() {
