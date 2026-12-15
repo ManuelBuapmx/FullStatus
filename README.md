@@ -155,13 +155,24 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## Encabezado único
+
+Desde el 14/dic/2026 (`index.html`, sección «ENCABEZADO ÚNICO» de `app.js` y de `styles.css`):
+
+- **Grupo** (`#selGrupoGlobal`, junto al logo): se elige una sola vez y vale para Pasar lista, Historial, Calificaciones y Grupos; se oculta en Resultados y Exámenes. Cambiarlo (`cambiarGrupoActivo`) hace lo mismo que hacían los cuatro selectores que había en esas pestañas: guarda la selección sin marcar cambios pendientes y reinicia el pase de lista, la unidad del historial y la unidad y etapa de calificaciones.
+- **Escuela**: debajo del logo, con su nombre completo; al tocarla se vuelve a la pantalla de escuelas.
+- **Excel** (`#pillExcel`): «Excel al día», «Excel: subir cambios», «Subiendo al Excel…» o «Sin conexión»; al tocarlo sube al Excel de Drive lo mismo que hacía «Guardar/Actualizar en Google Drive», botón que ya no está en Grupos, Pasar lista ni Historial. En el APK muestra la sincronización con Windows y al tocarlo sincroniza.
+- **Celular** (`#pillEquipos`, solo Windows): estado de la sincronización entre equipos; al tocarlo sincroniza ahora. Reemplaza la tarjeta «Sincronización con tus otros equipos» de Grupos.
+- **«☁ Alumnos»**: el botón de la sesión de Supabase ya no flota abajo a la izquierda (tapaba nombres); `app.js` lo pone al final del encabezado.
+- **Pestañas, lo diario primero:** Pasar lista · Historial y exportar · Calificaciones · Resultados · Exámenes · Grupos. La app abre en Pasar lista.
+
 ## Sincronización entre equipos (Windows ↔ APK de Admin)
 
-Desde el 14/dic/2026 los grupos de una escuela se comparten entre la app de Windows y el APK de Admin por Supabase (sección «SINCRONIZACIÓN ENTRE EQUIPOS» de `app.js`; tarjeta «Sincronización con tus otros equipos» en Grupos). Necesita la sesión de administrador de «☁ Alumnos» en cada equipo.
+Desde el 14/dic/2026 los grupos de una escuela se comparten entre la app de Windows y el APK de Admin por Supabase (sección «SINCRONIZACIÓN ENTRE EQUIPOS» de `app.js`; su estado está en el botón «Celular» del encabezado, que también sincroniza al tocarlo; en el APK, en el botón de estado). Necesita la sesión de administrador de «☁ Alumnos» en cada equipo.
 
 - **Qué viaja:** por grupo, el grupo (alumnos, unidades, materia, profesor…) con sus asistencias, justificantes, fechas vacías y calificaciones capturadas. **No viaja:** el grupo activo de cada equipo, las pestañas por eliminar del Excel, la copia local del Excel ni la escuela elegida.
 - **Supabase:** tabla `admin_sync` (escuela + grupo_id, `datos` jsonb, `borrado`, `version` de la secuencia `admin_sync_version_seq`; RLS sin políticas, solo por RPC), `admin_sync_leer(p_escuela, p_desde)`, `admin_sync_guardar(p_escuela, p_cambios, p_equipo)` (rechaza con «conflicto» si la versión que el equipo conocía ya no es la actual) y `admin_sync_borrar_todo()` (lo llama el cierre de ciclo). La escuela es su id (`principal`).
-- **Cuándo:** al abrir (1.5 s), 2.5 s después de cada cambio guardado, cada 45 s con la app a la vista, al volver internet, al iniciar sesión y con «Sincronizar ahora».
+- **Cuándo:** al abrir (1.5 s), 2.5 s después de cada cambio guardado, cada 45 s con la app a la vista, al volver internet, al iniciar sesión y al tocar el botón «Celular» del encabezado (en el APK, el botón de estado).
 - **Cómo decide:** cada equipo guarda en `fullstatusSync_v1` la huella (JSON con llaves ordenadas) y la versión de lo último sincronizado por grupo. Si su copia cambió, la sube; si cambió en la nube, la baja. Si cambió en los dos lados a la vez, combina (lo que solo está en un lado se conserva; si un mismo dato difiere, gana el equipo que combina; alumnos y unidades se juntan por id) y vuelve a subir. Un grupo eliminado se marca «borrado» y los demás equipos lo quitan; si en un lado se borró y en el otro se editó, se conserva. Si un equipo se queda sin ningún grupo, no borra nada en la nube: vuelve a traer todo.
 - **Excel:** lo que llega a Windows desde otro equipo se marca para el Excel de Drive (`state.gruposExcelPendientes`: se escriben esas hojas además la del grupo activo en la siguiente sincronización con Drive) y un grupo eliminado en el celular también se quita del Excel, igual que al eliminarlo en Windows.
 - **APK:** sin Google Drive (Google no permite su inicio de sesión dentro de la app): no muestra los botones de Drive, no marca «cambios sin guardar en Drive» y la tarjeta «Grupos institucionales» explica que los grupos llegan de Windows. Los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) solo corren en Windows.
@@ -187,6 +198,11 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-14 23:30 (México) — Encabezado único y pestañas con lo diario primero (Windows y APK)
+- **Pedido:** «Vuélvete experto en experiencia de usuario… mejora la vista de FullStatus de Windows, ya tiene demasiadas funciones que podrían ser simplificadas». Se revisaron las 6 pestañas y se propusieron 4 cambios; el profesor eligió **encabezado único** y **lo diario primero** (lo demás —juntar Resultados con Exámenes, pestañas más limpias, textos cortos en Windows— queda sin aplicar).
+- **Qué cambió:** un solo selector de grupo arriba (antes había 4, uno por pestaña); escuela debajo del logo; estado del Excel, del celular y de «☁ Alumnos» como botones en el encabezado; sin los 3 botones «Guardar en Google Drive», sin la tarjeta de sincronización y sin el botón flotante; pestañas en orden Pasar lista · Historial · Calificaciones · Resultados · Exámenes · Grupos. Ninguna función se quitó. Ver «Encabezado único».
+- **Probado** (Chrome en modo Windows a 1366 px y el `www` del APK a 390 px): el encabezado cabe en un renglón con el nombre completo de la escuela; cambiar de grupo arriba cambia Calificaciones, Historial y Pasar lista y no marca cambios pendientes; el selector se oculta en Resultados y Exámenes; el botón Excel lanza la subida a Drive; «☁ Alumnos» queda en el encabezado; la sincronización entre equipos sigue pasando todas sus pruebas usando los botones nuevos; sin errores.
 
 ### 2026-12-14 12:30 (México) — Sincronización entre Windows y el APK de Admin
 - **Pedido:** «¿Y para que se vea todo?» (en el APK no aparecían los grupos). Decisión del profesor: sincronizar en **ambos sentidos** (lo que se haga en el celular regresa a Windows y de ahí al Excel).

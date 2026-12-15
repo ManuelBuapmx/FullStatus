@@ -90,9 +90,53 @@ html.is-electron .ventana-acomodo{display:flex;}
 }
 .vent-btn:hover{background:rgba(255,255,255,.14);color:#fff;}
 .vent-btn:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
-.conn.offline .dot{background:var(--falta);}
-.conn.pendiente .dot{background:var(--retardo);}
-.conn.sincronizando .dot{background:var(--justificada);animation:parpadeo 1s ease-in-out infinite;}
+.conn .offline .dot, .conn.offline .dot{background:var(--falta);}
+.conn .pendiente .dot, .conn.pendiente .dot{background:var(--retardo);}
+.conn .sincronizando .dot, .conn.sincronizando .dot{background:var(--justificada);animation:parpadeo 1s ease-in-out infinite;}
+
+/* PRISMAL MESH (14/dic/2026): ENCABEZADO ÚNICO. A la izquierda el logo y el GRUPO (vale para todas las pestañas); a la
+   derecha el estado de todo como botones del mismo tamaño: escuela, Excel de Drive, celular y «☁ Alumnos». */
+header.top{align-items:center;}
+.top-izq{display:flex;align-items:center;gap:20px;flex-wrap:wrap;min-width:0;}
+.grupo-global{display:flex;align-items:center;gap:8px;min-width:0;}
+.grupo-global[hidden]{display:none;}
+.grupo-global label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+.grupo-global select{
+  -webkit-appearance:none;appearance:none;min-width:230px;max-width:380px;min-height:38px;
+  padding:7px 34px 7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.28);
+  background:rgba(255,255,255,.08) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23f59e0b' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color:#fff;font:inherit;font-weight:700;font-size:.95rem;cursor:pointer;
+}
+.grupo-global select:hover{border-color:var(--brand-accent);}
+.grupo-global select:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
+.grupo-global select option{color:var(--ink);background:#fff;font-weight:500;}
+.conn{flex-wrap:wrap;justify-content:flex-end;margin-left:auto;order:2;}
+html.is-electron .ventana-acomodo{order:3;}   /* media pantalla: a la derecha de todo, junto a los botones de la ventana */
+.marca{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.escuela-linea:empty{display:none;}
+header.top .escuela-linea .btn-escuela{
+  background:none;border:0;padding:2px 0;margin:0;color:#cbd5e1;font:inherit;font-size:.82rem;font-weight:500;
+  cursor:pointer;text-align:left;max-width:min(520px,60vw);white-space:normal;line-height:1.3;border-radius:4px;
+}
+header.top .escuela-linea .btn-escuela:hover{color:#fff;text-decoration:underline;text-decoration-color:var(--brand-accent);text-underline-offset:3px;}
+header.top .escuela-linea .btn-escuela:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
+html.is-electron header.top .marca{-webkit-app-region:no-drag;}
+.estado-pill, header.top #fsb-boton, header.top .conn .btn-escuela{
+  display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:5px 11px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.24);background:rgba(255,255,255,.06);color:#e2e8f0;
+  font:inherit;font-size:.78rem;font-weight:600;line-height:1.2;cursor:pointer;opacity:1;
+}
+.estado-pill{white-space:nowrap;}
+.estado-pill:hover, header.top #fsb-boton:hover, header.top .conn .btn-escuela:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.42);color:#fff;}
+.estado-pill:focus-visible, header.top #fsb-boton:focus-visible, header.top .conn .btn-escuela:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
+.estado-pill[hidden]{display:none;}
+.estado-pill.pendiente, .estado-pill.alerta{border-color:rgba(245,158,11,.75);color:#fde68a;}
+.estado-pill.offline{border-color:rgba(248,113,113,.6);}
+.estado-pill .dot{flex:0 0 auto;}
+header.top #fsb-boton{position:static;box-shadow:none;white-space:nowrap;}
+html.is-electron header.top .grupo-global{-webkit-app-region:no-drag;}
+.grupo-titulo{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.grupo-titulo h2{margin:0;}
 @keyframes parpadeo{50%{opacity:.35;}}
 
 nav.tabs{display:flex;gap:4px;margin-top:20px;border-bottom:1px solid var(--line);flex-wrap:wrap;}
@@ -400,10 +444,17 @@ html.vista-celular header.top h1{font-size:1.28rem;letter-spacing:.01em;}
 html.vista-celular .brand-lockup{gap:8px;}
 html.vista-celular .brand-mark{width:28px;height:28px;border-radius:7px;}
 html.vista-celular header.top .subtitle{display:none;}
-html.vista-celular header.top .conn{grid-column:1 / -1;white-space:normal;flex-wrap:wrap;gap:6px 8px;font-size:.74rem;line-height:1.25;}
+html.vista-celular header.top .top-izq{display:contents;}
+html.vista-celular header.top .marca{grid-column:1;grid-row:1;}
+html.vista-celular header.top .escuela-linea .btn-escuela{font-size:.74rem;max-width:100%;padding:1px 0;}
+html.vista-celular header.top .grupo-global{grid-column:1 / -1;grid-row:2;}
+html.vista-celular header.top .grupo-global label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);}
+html.vista-celular header.top .grupo-global select{flex:1 1 auto;width:100%;max-width:none;min-width:0;font-size:16px;min-height:42px;}
+html.vista-celular header.top .conn{grid-column:1 / -1;grid-row:3;justify-content:flex-start;margin-left:0;white-space:normal;flex-wrap:wrap;gap:6px 8px;font-size:.74rem;line-height:1.25;}
+html.vista-celular header.top .estado-pill{min-height:28px;padding:4px 10px;font-size:.74rem;}
 html.vista-celular .btn-escuela{max-width:100%;padding:5px 10px;font-size:.78rem;border-radius:999px;}
 html.vista-celular header.top #fsb-boton{
-  position:static;grid-column:2;grid-row:1;opacity:1;font-size:11.5px;padding:7px 11px;border-color:rgba(255,255,255,.3);
+  position:static;grid-column:2;grid-row:1;justify-self:end;opacity:1;font-size:11.5px;padding:7px 11px;border-color:rgba(255,255,255,.3);
   background:rgba(255,255,255,.1);white-space:nowrap;max-width:48vw;overflow:hidden;text-overflow:ellipsis;
 }
 

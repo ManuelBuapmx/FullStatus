@@ -638,15 +638,63 @@
     }
     else panel.innerHTML = renderHistorial();
     attachHandlers();
+    pintarEncabezado();
   }
+
+  // =========================================================
+  // ENCABEZADO ÚNICO (14/dic/2026, PRISMAL MESH)
+  // =========================================================
+  // El grupo se elige una sola vez, arriba, y vale para Pasar lista, Historial, Calificaciones y Grupos (antes cada
+  // pestaña tenía su propio selector). En Resultados y Exámenes no se muestra: ahí no se trabaja con un grupo de la lista.
+  // A la derecha: escuela, Excel de Drive (clic = subir ahora), celular (clic = sincronizar ahora) y «☁ Alumnos».
+  function pintarEncabezado(){
+    var caja = document.getElementById("grupoGlobal"), sel = document.getElementById("selGrupoGlobal");
+    if(!caja || !sel) return;
+    var usaGrupo = state.grupos.length > 0 && currentTab !== "resultados" && currentTab !== "examenes";
+    caja.hidden = !usaGrupo;
+    if(!usaGrupo) return;
+    var html = "";
+    state.grupos.forEach(function(g){
+      html += '<option value="'+esc(g.id)+'"'+(g.id===state.grupoActivoId?" selected":"")+'>'+esc(g.nombre)+' ('+g.estudiantes.length+')</option>';
+    });
+    if(sel.innerHTML !== html) sel.innerHTML = html;
+    sel.value = state.grupoActivoId || "";
+  }
+  // Cambiar de grupo es solo navegación: se guarda la selección pero NO se marca «cambios pendientes».
+  function cambiarGrupoActivo(id){
+    if(!id || id === state.grupoActivoId) return;
+    state.grupoActivoId = id;
+    pasarIndex = null;
+    pasarViewMode = "card";
+    pasarSegundaLista = null;
+    pasarSegundaIndex = null;
+    histUnidad = "";
+    calUnidad = "";
+    calEtapa = "ordinario";
+    saveState(false);
+    render();
+  }
+  (function(){
+    var sel = document.getElementById("selGrupoGlobal");
+    if(sel) sel.addEventListener("change", function(){ cambiarGrupoActivo(sel.value); });
+    var pillExcel = document.getElementById("pillExcel");
+    if(pillExcel) pillExcel.addEventListener("click", function(){
+      if(ES_APK){ syncEquipos(); return; }   // el celular no tiene Drive: el botón sincroniza con Windows
+      if(!navigator.onLine){ showToast("Sin conexión: tus cambios quedaron guardados y se subirán al Excel al volver internet."); return; }
+      iniciarGoogleDrive(function(accessToken){
+        guardarEnGoogleDrive(accessToken).then(function(ok){ if(ok) marcarSincronizado(); });
+      });
+    });
+    var pillEquipos = document.getElementById("pillEquipos");
+    if(pillEquipos){
+      pillEquipos.hidden = ES_APK;   // en el celular su estado ya va en el botón principal
+      pillEquipos.addEventListener("click", function(){ syncEquipos(); });
+    }
+  })();
 
   // =========================================================
   // GRUPOS
   // =========================================================
-  function botonActualizarDrive(){
-    if(ES_APK) return "";   // en el celular el Excel de Drive lo actualiza la app de Windows (sincronización entre equipos)
-    return '<button class="btn" id="btnActualizarDrive">'+(driveFileId ? "Actualizar en Google Drive" : "Guardar en Google Drive")+'</button>';
-  }
 
   // Sin grupos en este equipo. En el celular los grupos llegan solos de Windows (sincronización entre equipos).
   function htmlSinGrupos(){
@@ -658,7 +706,7 @@
     var html = "";
 
     html += htmlAvisosCiclo();   // ciclo recién cerrado / este equipo tiene grupos de un ciclo ya cerrado
-    html += htmlSyncEquipos();   // sincronización con los otros equipos (Windows ↔ celular)
+    // (La sincronización con el celular y el Excel de Drive se ven y se usan desde el encabezado.)
     // APK de Admin: Google no permite su inicio de sesión dentro de la app, así que el Excel de Drive se maneja desde
     // Windows; aquí los grupos llegan (y regresan) por la sincronización entre equipos.
     if(ES_APK){
@@ -670,26 +718,19 @@
     html += '<button class="btn" id="btnCargarGoogle">Cargar archivo institucional desde Drive</button>';
     html += '<span id="cargarGoogleEstado" class="helptext" style="margin-left:10px;"></span>';
     html += '<div style="margin-top:10px;"><button class="btn secondary" id="btnAgregarNuevosDrive">Agregar grupos nuevos del Excel</button></div>';
-    if(state.grupos.length){
-      html += '<div style="margin-top:10px;">' + botonActualizarDrive() + '</div>';
-    }
     html += htmlExcelEscuela();
     html += "</div>";
     }
 
     html += '<div class="card">';
-    html += "<h2>Tus grupos</h2>";
     if(state.grupos.length === 0){
-      html += '<p class="empty">Aún no tienes ningún grupo. Cárgalos desde Google Sheets.</p>';
+      html += "<h2>Tus grupos</h2>";
+      html += '<p class="empty">Aún no tienes ningún grupo. ' + (ES_APK ? 'Llegan solos de la app de Windows al iniciar sesión en «☁ Alumnos».' : 'Cárgalos desde Google Sheets.') + '</p>';
     } else {
-      html += '<div class="grupo-selector">';
-      html += '<select id="selGrupoActivo">';
-      state.grupos.forEach(function(g){
-        html += '<option value="'+esc(g.id)+'" '+(g.id===state.grupoActivoId?"selected":"")+'>'+esc(g.nombre)+' ('+g.estudiantes.length+')</option>';
-      });
-      html += "</select>";
-      html += '<button class="btn danger" id="btnEliminarGrupo">Eliminar este grupo</button>';
-      html += "</div>";
+      // El grupo se elige arriba, en el encabezado (vale para todas las pestañas).
+      var gTit = grupoActivo();
+      html += '<div class="grupo-titulo"><h2>' + esc(gTit ? gTit.nombre : "Tus grupos") + '</h2>';
+      html += '<button class="btn danger" id="btnEliminarGrupo">Eliminar este grupo</button></div>';
       var g = grupoActivo();
       if(g){
         html += '<div class="meta-fields">';
@@ -876,18 +917,11 @@
   // =========================================================
   // PASAR LISTA (modo tarjeta)
   // =========================================================
-  function renderSelectorGrupoPasar(g){
-    var html = '<div class="field" style="margin-bottom:0;"><label for="selGrupoPasar">Grupo</label><select id="selGrupoPasar">';
-    state.grupos.forEach(function(grupo){
-      html += '<option value="'+esc(grupo.id)+'" '+(grupo.id===g.id?"selected":"")+'>'+esc(grupo.nombre)+' ('+grupo.estudiantes.length+')</option>';
-    });
-    return html + '</select></div>';
-  }
 
   function renderPasar(){
     var g = grupoActivo();
     if(!g) return htmlSinGrupos();
-    if(g.estudiantes.length === 0) return '<div class="card">'+renderSelectorGrupoPasar(g)+'<p class="empty">"'+esc(g.nombre)+'" todavía no tiene estudiantes. Agrégalos en la pestaña "Grupos".</p></div>';
+    if(g.estudiantes.length === 0) return '<div class="card"><p class="empty">"'+esc(g.nombre)+'" todavía no tiene estudiantes. Agrégalos en la pestaña "Grupos".</p></div>';
 
     // Solo lectura: la fecha se crea hasta que se marca al primer alumno.
     var bucket = leerAsistenciaBucket(g.id, pasarFecha);
@@ -898,12 +932,10 @@
 
     var html = '<div class="card">';
     html += '<div class="row" style="justify-content:space-between;">';
-    html += renderSelectorGrupoPasar(g);
     html += '<div class="field" style="margin-bottom:0;"><label for="inputFechaLista">Fecha</label><input type="date" id="inputFechaLista" value="'+pasarFecha+'"></div>';
     if(pasarViewMode !== "segunda"){
       html += '<button class="link-sutil" id="btnToggleVista">'+(pasarViewMode==="card" ? "Ver lista completa" : "Volver a modo tarjeta")+'</button>';
     }
-    html += botonActualizarDrive();
     html += "</div></div>";
 
     if(pasarViewMode === "list"){
@@ -1199,12 +1231,7 @@
     var umbralRem = umbralRemedialFaltas(g);
 
     var html = '<div class="card">';
-    html += '<div class="hist-head"><div><div class="eyebrow">Consulta de asistencia</div><h2>Historial de '+esc(g.nombre)+'</h2></div>';
-    html += '<div class="field hist-group-field"><label for="selGrupoHistorial">Grupo</label><select id="selGrupoHistorial">';
-    state.grupos.forEach(function(grupo){
-      html += '<option value="'+esc(grupo.id)+'" '+(grupo.id===g.id?"selected":"")+'>'+esc(grupo.nombre)+'</option>';
-    });
-    html += '</select></div></div>';
+    html += '<div class="hist-head"><div><div class="eyebrow">Consulta de asistencia</div><h2>Historial de '+esc(g.nombre)+'</h2></div></div>';
     html += '<div class="hist-summary">';
     var unidadSel = histUnidad ? unidades.find(function(u){ return u.id === histUnidad; }) : null;
     html += '<div><strong>'+fechas.length+'</strong><span> '+(unidadSel ? 'días en '+esc(unidadSel.nombre) : 'días registrados')+'</span></div>';
@@ -1304,9 +1331,7 @@
     html += '<div class="hist-actions">';
     html += '<button class="btn" id="btnCopiarExcel">Copiar para pegar en Excel</button>';
     html += '<button class="btn secondary" id="btnDescargarXlsx">Descargar Excel institucional</button>';
-    html += botonActualizarDrive();
     html += "</div>";
-    html += '<p class="helptext">La primera vez se guarda el archivo institucional en Drive. Después, "Actualizar en Google Drive" modifica ese mismo archivo.</p>';
     html += "</div>";
     html += renderUnidades(g, todasFechas);
     html += renderEditorFechas(g, todasFechas);
@@ -3564,12 +3589,7 @@
     var unidades = unidadesDelGrupo(g);
     var unidad = unidadCalifActual(g);
     var html = '<div class="card compacta">';
-    html += '<div class="hist-head"><div><div class="eyebrow">Calificaciones</div><h2>'+esc(g.nombre)+'</h2></div>';
-    html += '<div class="field hist-group-field"><label for="selGrupoCalif">Grupo</label><select id="selGrupoCalif">';
-    state.grupos.forEach(function(grupo){
-      html += '<option value="'+esc(grupo.id)+'" '+(grupo.id===g.id?"selected":"")+'>'+esc(grupo.nombre)+'</option>';
-    });
-    html += '</select></div></div>';
+    html += '<div class="hist-head"><div><div class="eyebrow">Calificaciones</div><h2>'+esc(g.nombre)+'</h2></div></div>';
     if(!unidad){
       return html + '<p class="empty">Este grupo no tiene unidades. Defínelas en "Historial y exportar" → "Unidades y periodos" para capturar calificaciones.</p></div>';
     }
@@ -4408,8 +4428,6 @@
   function attachHandlers(){
     attachCiclo();
     // Calificaciones
-    var selGrupoCalif = document.getElementById("selGrupoCalif");
-    if(selGrupoCalif) selGrupoCalif.addEventListener("change", function(){ state.grupoActivoId = selGrupoCalif.value; calUnidad = ""; calEtapa = "ordinario"; saveState(false); render(); });
     var selUnidadCalif = document.getElementById("selUnidadCalif");
     if(selUnidadCalif) selUnidadCalif.addEventListener("change", function(){ calUnidad = selUnidadCalif.value; calEtapa = "ordinario"; render(); });
     var selEtapaCalif = document.getElementById("selEtapaCalif");
@@ -4661,10 +4679,6 @@
       }); });
     });
 
-    var sel = document.getElementById("selGrupoActivo");
-    // Cambiar de grupo es solo navegación: se guarda la selección pero NO se marca
-    // "cambios pendientes" (no hay nada nuevo que subir a Drive).
-    if(sel) sel.addEventListener("change", function(){ state.grupoActivoId = sel.value; pasarIndex = null; saveState(false); render(); });
 
     var btnEliminarGrupo = document.getElementById("btnEliminarGrupo");
     if(btnEliminarGrupo) btnEliminarGrupo.addEventListener("click", function(){
@@ -4809,16 +4823,6 @@
     });
 
     // Pasar lista
-    var selGrupoPasar = document.getElementById("selGrupoPasar");
-    if(selGrupoPasar) selGrupoPasar.addEventListener("change", function(){
-      state.grupoActivoId = selGrupoPasar.value;
-      pasarIndex = null;
-      pasarViewMode = "card";
-      pasarSegundaLista = null;
-      pasarSegundaIndex = null;
-      saveState(false); // solo navegación, no es un cambio de asistencia
-      render();
-    });
     var inputFecha = document.getElementById("inputFechaLista");
     if(inputFecha) inputFecha.addEventListener("change", function(){
       var fecha = inputFecha.value;
@@ -4974,14 +4978,6 @@
     });
 
     // Historial
-    var selGrupoHistorial = document.getElementById("selGrupoHistorial");
-    if(selGrupoHistorial) selGrupoHistorial.addEventListener("change", function(){
-      state.grupoActivoId = selGrupoHistorial.value;
-      pasarIndex = null;
-      histUnidad = "";
-      saveState(false); // solo navegación, no es un cambio de asistencia
-      render();
-    });
     var selUnidadHistorial = document.getElementById("selUnidadHistorial");
     if(selUnidadHistorial) selUnidadHistorial.addEventListener("change", function(){ histUnidad = selUnidadHistorial.value; render(); });
     var btnAgregarUnidad = document.getElementById("btnAgregarUnidad");
@@ -5102,13 +5098,6 @@
     });
     var btnDescargarXlsx = document.getElementById("btnDescargarXlsx");
     if(btnDescargarXlsx) btnDescargarXlsx.addEventListener("click", descargarXlsxCompleto);
-    var btnActualizarDrive = document.getElementById("btnActualizarDrive");
-    if(btnActualizarDrive) btnActualizarDrive.addEventListener("click", function(){
-      if(!navigator.onLine){ showToast("Sin conexión: el cambio quedó guardado y se sincronizará después."); return; }
-      iniciarGoogleDrive(function(accessToken){
-        guardarEnGoogleDrive(accessToken).then(function(ok){ if(ok) marcarSincronizado(); });
-      });
-    });
   }
 
   // =========================================================
@@ -5122,10 +5111,20 @@
     caja.classList.toggle("offline", !enLinea);
     caja.classList.toggle("pendiente", enLinea && cambiosPendientes);
     caja.classList.toggle("sincronizando", enLinea && sincronizando);
-    if(ES_APK){ txt.textContent = enLinea ? "En línea · se comparte con tus equipos" : "Sin conexión · se guarda en el celular"; return; }
-    if(enLinea && sincronizando){ txt.textContent = "Sincronizando con Drive…"; return; }
-    if(!enLinea) txt.textContent = cambiosPendientes ? "Sin conexión · cambios sin guardar en Drive" : "Sin conexión · tus datos se guardan en este equipo";
-    else txt.textContent = cambiosPendientes ? "En línea · cambios sin guardar en Drive" : "En línea · todo guardado";
+    if(ES_APK){
+      caja.title = "Sincronizar ahora con la app de Windows";
+      txt.textContent = !enLinea ? "Sin conexión · se guarda en el celular"
+        : (typeof syncEstado !== "undefined" && syncEstado && syncEstado.enCurso) ? "Sincronizando…"
+        : (typeof syncEstado !== "undefined" && syncEstado && syncEstado.estado === "ok") ? "Sincronizado " + textoHoraSync(syncEstado.ultima)
+        : "En línea · se comparte con tus equipos";
+      return;
+    }
+    if(enLinea && sincronizando){ txt.textContent = "Subiendo al Excel…"; caja.title = "Subiendo tus cambios al Excel de Drive"; return; }
+    if(!enLinea) txt.textContent = cambiosPendientes ? "Sin conexión · Excel por subir" : "Sin conexión";
+    else txt.textContent = cambiosPendientes ? "Excel: subir cambios" : "Excel al día";
+    caja.title = !enLinea ? "Tus datos se guardan en este equipo y se suben al Excel de Drive al volver internet."
+      : cambiosPendientes ? "Hay cambios que todavía no están en el Excel de Drive: clic para subirlos ahora (también se suben solos)."
+      : "El Excel de Drive tiene todos tus cambios. Clic para volver a subirlo.";
   }
   window.addEventListener("online", function(){ updateConn(); sincronizarPendientes(); });
   window.addEventListener("offline", updateConn);
@@ -5144,7 +5143,8 @@
   // primer clic (asegurarGoogleIdentity reutiliza/relanza la carga).
   // Botón con la escuela actual: al pulsarlo se vuelve a la pantalla de inicio.
   (function(){
-    var conn = document.querySelector(".conn");
+    // Va debajo del logo (encabezado único, 14/dic/2026); si no existe ese lugar, en la barra de estado como antes.
+    var conn = document.getElementById("escuelaLinea") || document.querySelector(".conn");
     if(!conn) return;
     var btn = document.createElement("button");
     btn.className = "btn-escuela";
@@ -5297,16 +5297,19 @@
     if(s.estado === "ok") return "Sincronizado a las " + textoHoraSync(s.ultima) + " · " + state.grupos.length + " grupo(s)." + (s.msg ? " " + s.msg : "");
     return "Esperando la primera sincronización…";
   }
-  function htmlSyncEquipos(){
-    var html = '<div class="card" id="cardSyncEquipos"><h2>Sincronización con tus otros equipos</h2>';
-    html += '<p class="helptext" style="margin-top:0;">Tus grupos, listas, asistencias y calificaciones se comparten entre la app de Windows y el APK de Admin (sesión de «☁ Alumnos»). Lo que cambies en uno aparece en el otro en menos de un minuto; lo que llega del celular a Windows se sube al Excel de Drive.</p>';
-    html += '<p id="syncEstadoTxt" style="margin:8px 0 10px;font-weight:600;">' + esc(textoSync()) + '</p>';
-    html += '<button class="btn secondary" id="btnSyncAhora">Sincronizar ahora</button></div>';
-    return html;
-  }
   function pintarEstadoSync(){
     var el = document.getElementById("syncEstadoTxt");
     if(el) el.textContent = textoSync();
+    var pill = document.getElementById("pillEquipos"), t = document.getElementById("pillEquiposTxt");
+    if(pill && t){
+      var s = syncEstado;
+      t.textContent = !navigator.onLine ? "Celular: sin conexión" : s.enCurso ? "Celular: sincronizando…"
+        : s.estado === "ok" ? "Celular ✓ " + textoHoraSync(s.ultima) : s.estado === "sinSesion" ? "Celular: inicia sesión"
+        : s.estado === "error" ? "Celular: reintentando" : "Celular";
+      pill.title = textoSync() + " Clic para sincronizar ahora.";
+      pill.classList.toggle("alerta", s.estado === "error" || s.estado === "sinSesion");
+    }
+    if(ES_APK) updateConn();
   }
   function hayCampoEnUso(){
     var a = document.activeElement;
@@ -5432,8 +5435,8 @@
   // VISTA DE CELULAR (14/dic/2026, PRISMAL MESH)
   // =========================================================
   // Solo con html.vista-celular (APK de Admin o navegador angosto; nunca en la app de Windows, ver index.html):
-  //  - el botón «☁ Alumnos» (lo crea supabase-asistencias.js flotando abajo) se acomoda en el encabezado, porque abajo
-  //    está la barra de pestañas;
+  //  - el botón «☁ Alumnos» (lo crea supabase-asistencias.js flotando abajo) se acomoda en el encabezado (en Windows
+  //    también, desde el 14/dic/2026: ya no tapa la lista);
   //  - los textos de ayuda largos se muestran en 2 renglones con «ver más»; al tocarlos se abren o se vuelven a cerrar.
   (function(){
     var de = document.documentElement;
@@ -5441,8 +5444,9 @@
     function acomodarBotonNube(){
       var b = document.getElementById("fsb-boton"), cab = document.querySelector("header.top");
       if(!b || !cab) return;
-      if(esCelular()){ if(b.parentNode !== cab) cab.appendChild(b); }
-      else if(b.parentNode !== document.body) document.body.appendChild(b);
+      // Celular: arriba a la derecha del logo. Windows: al final de la barra de estado del encabezado.
+      var destino = esCelular() ? cab : (cab.querySelector(".conn") || cab);
+      if(b.parentNode !== destino) destino.appendChild(b);
     }
     function marcarTextosLargos(){
       document.querySelectorAll("#panelContent .helptext:not([data-ht])").forEach(function(p){

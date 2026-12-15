@@ -34,31 +34,40 @@
 
 <main id="app">
   <header class="top">
-    <div>
-      <h1 class="brand-lockup">
-        <img class="brand-mark" src="FS.png" alt="">
-        <span>FullStatus</span>
-      </h1>
-      <div class="subtitle">Organiza tus grupos y registra la asistencia</div>
+    <!-- PRISMAL MESH (14/dic/2026): ENCABEZADO ÚNICO. El grupo se elige aquí una sola vez para todas las pestañas, y a la
+         derecha está el estado de todo: escuela, Excel de Drive, celular (sincronización entre equipos) y «☁ Alumnos». -->
+    <div class="top-izq">
+      <div class="marca">
+        <h1 class="brand-lockup">
+          <img class="brand-mark" src="FS.png" alt="">
+          <span>FullStatus</span>
+        </h1>
+        <div class="escuela-linea" id="escuelaLinea"></div>
+      </div>
+      <div class="grupo-global" id="grupoGlobal" hidden>
+        <label for="selGrupoGlobal">Grupo</label>
+        <select id="selGrupoGlobal" title="Grupo con el que trabajas en todas las pestañas"></select>
+      </div>
     </div>
     <div class="ventana-acomodo" id="ventanaAcomodo" hidden>
       <button type="button" class="vent-btn" data-acomodo="izquierda" title="Media pantalla izquierda (Win + ←)" aria-label="Media pantalla izquierda">◧</button>
       <button type="button" class="vent-btn" data-acomodo="derecha" title="Media pantalla derecha (Win + →)" aria-label="Media pantalla derecha">◨</button>
     </div>
     <div class="conn" aria-live="polite">
-      <span class="dot" id="connIndicator"></span>
-      <span id="connText"></span>
+      <button type="button" class="estado-pill" id="pillExcel" title="Subir los cambios al Excel de Drive"><span class="dot" id="connIndicator"></span><span id="connText"></span></button>
+      <button type="button" class="estado-pill" id="pillEquipos" title="Sincronizar ahora con el celular" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="pillEquiposTxt">Celular</span></button>
     </div>
   </header>
 
 <nav class="tabs">
-  <!-- PRISMAL MESH (14/dic/2026): ícono y nombre corto solo se ven en la vista de celular (html.vista-celular, ver styles.css). -->
-  <button data-tab="grupos" id="tabBtnGrupos"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.2A4.8 4.8 0 0 1 7.3 14h3.4a4.8 4.8 0 0 1 4.8 4.8V20"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.3a4.8 4.8 0 0 1 3.5 4.5V20"/></svg></span><span class="tab-txt">Grupos</span><span class="tab-corto" aria-hidden="true">Grupos</span></button>
+  <!-- PRISMAL MESH (14/dic/2026): ícono y nombre corto solo se ven en la vista de celular (html.vista-celular, ver styles.css).
+       Orden: lo diario primero (Pasar lista, Historial, Calificaciones), luego exámenes y al final Grupos (lo de configuración). -->
   <button data-tab="pasar" id="tabBtnPasar"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M8 12.2l2.8 2.8L16.2 9"/></svg></span><span class="tab-txt">Pasar lista</span><span class="tab-corto" aria-hidden="true">Lista</span></button>
   <button data-tab="historial" id="tabBtnHistorial"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17.2h2"/></svg></span><span class="tab-txt">Historial y exportar</span><span class="tab-corto" aria-hidden="true">Historial</span></button>
   <button data-tab="calificaciones" id="tabBtnCalificaciones"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h3.6L18.8 8.8a2.3 2.3 0 0 0-3.3-3.3L4.3 16.7z"/><path d="M14 7l3.3 3.3"/><path d="M13 20h7"/></svg></span><span class="tab-txt">Calificaciones</span><span class="tab-corto" aria-hidden="true">Calif.</span></button>
   <button data-tab="resultados" id="tabBtnResultados"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20.5h16.5"/><rect x="5" y="11" width="3.2" height="7" rx="1"/><rect x="10.4" y="5" width="3.2" height="13" rx="1"/><rect x="15.8" y="8.5" width="3.2" height="9.5" rx="1"/></svg></span><span class="tab-txt">Resultados</span><span class="tab-corto" aria-hidden="true">Resultados</span></button>
   <button data-tab="examenes" id="tabBtnExamenes"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3.5H7a2.5 2.5 0 0 0-2.5 2.5v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9z"/><path d="M14 3.5V9h5.5M8.5 13h7M8.5 16.5h5"/></svg></span><span class="tab-txt">Exámenes</span><span class="tab-corto" aria-hidden="true">Exámenes</span></button>
+  <button data-tab="grupos" id="tabBtnGrupos"><span class="tab-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.2A4.8 4.8 0 0 1 7.3 14h3.4a4.8 4.8 0 0 1 4.8 4.8V20"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.3a4.8 4.8 0 0 1 3.5 4.5V20"/></svg></span><span class="tab-txt">Grupos</span><span class="tab-corto" aria-hidden="true">Grupos</span></button>
 </nav>
 
 <section class="panel" id="panelContent"></section>
