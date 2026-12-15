@@ -3086,7 +3086,10 @@
     var mu = k.match(/\bunidad ?(\d+)\b/);
     var rango = /\bextraordinario (3|iii|tres)\b/.test(k) ? 5 : /\bextraordinario (2|ii|dos)\b/.test(k) ? 4
               : /\bextraordinario\b/.test(k) ? 3 : /\bremedial\b/.test(k) ? 2 : 1;
-    var base = k.replace(/\b(extraordinario( (2|3|ii|iii|dos|tres))?|remedial|ordinario|unidad ?\d+|version [a-f])\b/g, " ").replace(/\s+/g, " ").trim();
+    // CAMBIO (15/dic/2026): también «Extraordinario 1 / I / uno». Antes el «1» se quedaba pegado a la materia («ingles vi 1»)
+    // y el examen en línea del Extraordinario 1 nunca se relacionaba con su grupo (7A Inglés VI U3: Arenas, Blanco y Daza
+    // salían vacíos aunque lo presentaron).
+    var base = k.replace(/\b(extraordinario( (1|2|3|i|ii|iii|uno|dos|tres))?|remedial|ordinario|unidad ?\d+|version [a-f])\b/g, " ").replace(/\s+/g, " ").trim();
     return {base: base, unidad: mu ? parseInt(mu[1], 10) : null, rango: rango};
   }
   // Número de la unidad: el del nombre («Unidad 2») o, si no lo trae, su posición en el grupo.
@@ -3277,7 +3280,10 @@
         if(!datos.autoEtapa[etapaId]) datos.autoEtapa[etapaId] = {};
         var actEt = datos.etapas[etapaId][e.id];
         var vacioEt = actEt == null || String(actEt).trim() === "";
-        if(vacioEt || String(actEt) === datos.autoEtapa[etapaId][e.id]){
+        // CAMBIO (15/dic/2026): un 0 en la etapa es el «No presentó» que se registra al cerrar el horario (llega de la nube);
+        // si el alumno después sí presentó (examen con aciertos), manda el examen. Caso: Amador Luna Damián, 7A U3 Ext 2 (40/40).
+        var ceroPrevio = !vacioEt && numCalif(actEt) === 0 && frac0 > 0;
+        if(vacioEt || ceroPrevio || String(actEt) === datos.autoEtapa[etapaId][e.id]){
           if(String(actEt) !== txtEt){ datos.etapas[etapaId][e.id] = txtEt; cambio = true; }
           if(datos.autoEtapa[etapaId][e.id] !== txtEt){ datos.autoEtapa[etapaId][e.id] = txtEt; cambio = true; }
           res.rellenadas++;
@@ -3482,7 +3488,43 @@
     if(v == null || String(v).trim() === "") return null;
     return Math.min(10, numCalif(v));
   }
-  function listasEtapasCalif(r){
+  // ¿Tiene el alumno algo en una etapa POSTERIOR a la de índice idx? (calificación capturada o examen en línea de esa etapa)
+  // Sirve para quien no presentó una etapa: si ya le tocó la siguiente, esa etapa cuenta como «No presentó» (0).
+  function siguioEnEtapaPosterior(r, estId, idx, conExamen){
+    for(var j = idx + 1; j < ETAPAS_CALIF.length; j++){
+      var id = ETAPAS_CALIF[j].id;
+      if(calificacionEtapa(r.datos, id, estId) != null) return true;
+      if(conExamen && conExamen[id] && conExamen[id][estId]) return true;
+    }
+    return false;
+  }
+  // Alumnos de este grupo con examen en línea de cada etapa de la unidad (sin cambiar nada): {ext1: {estId: true}, ...}.
+  // Relaciona por matrícula (la que ya resolvió el servidor) o por nombre exacto, igual que el relleno automático.
+  function alumnosConExamenPorEtapa(g, unidad){
+    var res = {};
+    if(examAuto.estado !== "ok") return res;
+    var materiaBase = claveTexto(g.materia);
+    if(!materiaBase) return res;
+    var numU = numeroUnidadCalif(g, unidad);
+    var cacheM = matPorGrupo[g.id], porMat = {}, porNom = {};
+    g.estudiantes.forEach(function(e){
+      var fm = cacheM && cacheM.estado === "ok" ? cacheM.filas[e.id] : null;
+      if(fm && fm.estado === "ok" && fm.matricula) porMat[String(fm.matricula).trim()] = e.id;
+      porNom[claveTexto(e.nombre)] = e.id;
+    });
+    examAuto.filas.forEach(function(f){
+      var nom = examAuto.nombres[f.materia_id];
+      if(!nom) return;
+      var inf = infoExamen(nom);
+      if(inf.base !== materiaBase || inf.unidad !== numU || inf.rango < 2) return;
+      var et = ETAPAS_CALIF[inf.rango - 2];
+      if(!et) return;
+      var estId = porMat[String(f.matricula == null ? "" : f.matricula).trim()] || porNom[claveTexto(f.nombre)];
+      if(estId) (res[et.id] = res[et.id] || {})[estId] = true;
+    });
+    return res;
+  }
+  function listasEtapasCalif(r, conExamen){
     var min = CALIF_MINIMA[r.modeloId];
     var actual = r.filas.filter(function(f){
       var d = r.datos.alumnos[f.estudiante.id] || {};
@@ -3494,11 +3536,19 @@
       return ordinarioCerrado && (f.total < min || f.excedeFaltas);
     }).map(function(f){ return {est: f.estudiante, previa: f.total, porFaltas: !!f.excedeFaltas && f.total >= min}; });
     var listas = {}, disponibles = [];
-    ETAPAS_CALIF.forEach(function(et){
+    ETAPAS_CALIF.forEach(function(et, idx){
       if(!actual.length) return;
       listas[et.id] = actual; disponibles.push(et.id);
-      actual = actual.filter(function(x){ var n = calificacionEtapa(r.datos, et.id, x.est.id); return n != null && n < min; })
-                     .map(function(x){ return {est: x.est, previa: calificacionEtapa(r.datos, et.id, x.est.id)}; });
+      // Pasa a la siguiente etapa quien sigue reprobado en esta. CAMBIO (15/dic/2026): también quien NO la presentó
+      // (sin calificación) pero ya tiene la siguiente (capturada o examen en línea): cuenta como «No presentó» (0).
+      // Antes se quedaba atorado y la siguiente etapa nunca aparecía (7A Inglés VI U3: Extraordinario 2).
+      actual = actual.filter(function(x){
+        var n = calificacionEtapa(r.datos, et.id, x.est.id);
+        return n != null ? n < min : siguioEnEtapaPosterior(r, x.est.id, idx, conExamen);
+      }).map(function(x){
+        var n = calificacionEtapa(r.datos, et.id, x.est.id);
+        return {est: x.est, previa: n != null ? n : 0, noPresento: n == null};
+      });
     });
     return {listas: listas, disponibles: disponibles};
   }
@@ -3559,14 +3609,17 @@
     var h = '<div class="card compacta"><h2>'+esc(etapa.nombre)+' · '+esc(unidad.nombre)+'</h2>';
     h += '<p class="helptext" style="margin-top:0;">'+lista.length+' alumno(s) con calificación menor a '+min+' en '+esc(previaNombre)+' (mínimo aprobatorio del modelo)'+(idx === 0 && r.maxFaltas != null ? ' o con más de '+r.maxFaltas+' faltas (máximo del grupo)' : '')+'. Captura su calificación de '+esc(etapa.nombre)+' (0-10); si sigue siendo menor a '+min+', se agrega la siguiente etapa a la lista de arriba.</p>';
     h += '<div class="table-scroll"><table class="matriz calif"><thead><tr><th>Nombre</th><th>'+esc(previaNombre)+'</th><th>'+esc(etapa.nombre)+' (0-10)</th><th>Resultado</th></tr></thead><tbody>';
+    var sigEtapa = ETAPAS_CALIF[idx + 1], enSiguiente = {};
+    if(sigEtapa) (et.listas[sigEtapa.id] || []).forEach(function(x){ enSiguiente[x.est.id] = true; });
     lista.forEach(function(x){
       var raw = mapa[x.est.id];
       var capturada = !(raw == null || String(raw).trim() === "");
       var n = capturada ? Math.min(10, numCalif(raw)) : null;
-      var res = n == null ? "—" : (n >= min ? '<b style="color:#15803d;">Aprobado</b>' : '<b style="color:var(--falta);">Reprobado</b>');
+      var res = n == null ? (enSiguiente[x.est.id] ? '<b style="color:var(--falta);">No presentó</b> <small style="color:#64748b;">(cuenta 0; sigue en '+esc(sigEtapa.nombre)+')</small>' : "—")
+        : (n >= min ? '<b style="color:#15803d;">Aprobado</b>' : '<b style="color:var(--falta);">Reprobado</b>');
       if(n != null && n > TOPE_REGULARIZACION) res += ' <small style="color:#64748b;">(se publica con '+TOPE_REGULARIZACION+')</small>';
-      h += '<tr><td style="text-align:left;">'+esc(x.est.nombre)+'</td><td>'+fmt1(x.previa)+(x.porFaltas ? ' <small style="color:var(--falta);font-weight:700;">por faltas</small>' : '')+'</td>'
-        + '<td><input type="text" inputmode="decimal" class="calif-input" data-calif-etapa="'+etapaId+'" data-estudiante="'+esc(x.est.id)+'" value="'+esc(capturada ? raw : "")+'"></td>'
+      h += '<tr><td style="text-align:left;">'+esc(x.est.nombre)+'</td><td>'+(x.noPresento ? 'No presentó (0)' : fmt1(x.previa))+(x.porFaltas ? ' <small style="color:var(--falta);font-weight:700;">por faltas</small>' : '')+'</td>'
+        + '<td><input type="text" inputmode="decimal" class="calif-input" data-calif-etapa="'+etapaId+'" data-estudiante="'+esc(x.est.id)+'" value="'+esc(capturada ? raw : "")+'"'+(!capturada && enSiguiente[x.est.id] ? ' placeholder="NP"' : '')+'></td>'
         + '<td>'+res+'</td></tr>';
     });
     h += '</tbody></table></div>';
@@ -3612,7 +3665,8 @@
       aplicarExamenesAuto(g, unidad, "remedial", sinOrdinario);
       if(JSON.stringify((califBucket(g.id, unidad.id).etapas || {}).remedial || {}) !== antes) r = calcularCalificaciones(g, unidad);
     }
-    var et = listasEtapasCalif(r);
+    var conExamen = alumnosConExamenPorEtapa(g, unidad);
+    var et = listasEtapasCalif(r, conExamen);
     if(calEtapa !== "ordinario" && et.disponibles.indexOf(calEtapa) < 0) calEtapa = "ordinario";
     // La lista de la etapa visible se rellena sola con el examen en línea de esa misma etapa (remedial, extraordinarios).
     var autoEtapaRes = null;
@@ -3621,7 +3675,7 @@
       (et.listas[calEtapa] || []).forEach(function(x){ permitidos[x.est.id] = true; });
       autoEtapaRes = aplicarExamenesAuto(g, unidad, calEtapa, permitidos);
       r = calcularCalificaciones(g, unidad);
-      et = listasEtapasCalif(r);
+      et = listasEtapasCalif(r, conExamen);
     }
     html += '<div class="hist-toolbar">';
     html += '<div class="field" style="margin-bottom:0;"><label for="selUnidadCalif">Unidad</label><select id="selUnidadCalif">';
@@ -4439,7 +4493,7 @@
       var api = window.FullStatusSupabase;
       if(!api || !api.rpc){ showToast("Falta cargar supabase-asistencias.js."); return; }
       if(!navigator.onLine){ showToast("Sin conexión: la publicación se hace en línea."); return; }
-      var r2 = calcularCalificaciones(g2, u2), et2 = listasEtapasCalif(r2), etapaId = calEtapa;
+      var r2 = calcularCalificaciones(g2, u2), et2 = listasEtapasCalif(r2, alumnosConExamenPorEtapa(g2, u2)), etapaId = calEtapa;
       var nombreEtapa = ETAPAS_CALIF.find(function(x){ return x.id === etapaId; }).nombre;
       var payload = armarPayloadEtapa(g2, u2, r2, et2, etapaId);
       etapaPublicando = true; etapaPubMsg = ""; render();

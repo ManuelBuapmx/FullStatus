@@ -199,6 +199,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-15 11:40 (México) — Calificaciones: el Extraordinario 2 ya aparece (7A Inglés VI U3)
+- **Pedido:** «No veo el extra 2» (7A, Unidad 3, Calificaciones: la etapa llegaba solo hasta Extraordinario 1, con la columna vacía).
+- **Falla 1:** `infoExamen` no quitaba «Extraordinario 1» completo del nombre del examen (dejaba «ingles vi 1»), así que el examen en línea del Extraordinario 1 nunca se relacionaba con el grupo. Ahora quita también «1 / I / uno»: Arenas (36/40 → 9), Blanco (40/40 → 10) y Daza (37/40 → 9.3) se llenan solos.
+- **Falla 2:** quien no presentó una etapa (sin calificación) se quedaba atorado en ella y la siguiente etapa nunca aparecía. Ahora, si ya tiene la siguiente etapa (calificación capturada o examen en línea), la que no presentó cuenta como **«No presentó» (0)**: en su tabla aparece «NP» y «No presentó (cuenta 0; sigue en …)», y en la siguiente su calificación previa sale «No presentó (0)». Funciones `siguioEnEtapaPosterior` y `alumnosConExamenPorEtapa`; `listasEtapasCalif(r, conExamen)` (también al publicar una etapa).
+- **Falla 3:** un 0 que llegó de la nube (el «No presentó» que se registra al cerrar el horario) se tomaba como captura a mano y no dejaba entrar el examen que el alumno presentó después. Ahora un examen con aciertos reemplaza ese 0 (Amador Luna Damián, Ext 2 U3: 40/40 → 10, se publica con 8).
+- **Probado** con la copia real de 7A (sincronizada desde Windows) y los resultados reales de Supabase: etapas Ordinario · Remedial · Extraordinario 1 · Extraordinario 2 · Extraordinario 3; Ext 1 con Arenas, Blanco y Daza aprobados y Amador, Galindo, García y Sánchez Norato como «No presentó»; Ext 2 con Amador aprobado y los otros tres reprobados (pasan al Ext 3, que ya tienen asignado). Sin errores; la sincronización entre equipos y el encabezado siguen pasando sus pruebas.
+
 ### 2026-12-15 10:10 (México) — Exámenes de 50 minutos (Supabase)
 - Cambio global: `duracion_examen()` regresa **50 minutos** (antes 60; migración `duracion_examen_50_minutos`). De ahí lo toman el límite de cada intento, el cierre automático, «En vivo» y la app del alumno (que pide al servidor el tiempo restante). El margen de red sigue igual (120 s tras el tiempo, 30 s tras el cierre del horario). Donde este README dice «60 minutos» del examen, ahora son 50.
 - **«No presentó» automático (15/dic/2026):** ya no vuelve a marcar a un alumno al que se le borró el resultado después de que cerró el horario; solo cuando cierre un horario nuevo posterior al borrado (migración `no_presento_respeta_resultado_borrado`). Caso: Amador Luna Damián, Inglés VI U3 Extraordinario 2.
