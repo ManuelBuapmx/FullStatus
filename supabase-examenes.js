@@ -1308,7 +1308,11 @@
       pregunta: function (f, rk) { return 'Expulsar a ' + f.nombre + ' de este examen. Se le cierra en este momento con calificación 0 (lo que llevaba contestado queda guardado).' + (rk >= 2 && rk <= 4 ? ' Se le asignará solo el siguiente extraordinario.' : ''); },
       listo: function (f) { return f.nombre + ' quedó expulsado (0).'; } },
     borrar: { texto: 'Borrar resultado', clase: 'danger', rpc: 'reactivar_examen',
-      pregunta: function (f, rk) { return 'Borrar el resultado de ' + f.nombre + (f.total ? ' (' + f.correctas + '/' + f.total + ')' : '') + '. Podrá presentarlo de nuevo desde cero mientras el examen esté abierto; el resultado anterior queda guardado en el servidor.' + (rk >= 2 && rk <= 4 ? ' Si por ese resultado se le había asignado el siguiente extraordinario y todavía no entra, también se le quita.' : ''); },
+      pregunta: function (f, rk, d) {
+        // PRISMAL MESH (15/dic/2026): si el horario ya cerró, el alumno no podrá entrar aunque se le borre el resultado.
+        var ex = d && d.examen, cerrado = ex && ex.cierra_en && new Date(ex.cierra_en) <= new Date(d.ahora || Date.now());
+        return 'Borrar el resultado de ' + f.nombre + (f.total ? ' (' + f.correctas + '/' + f.total + ')' : '') + '. Podrá presentarlo de nuevo desde cero mientras el examen esté abierto; el resultado anterior queda guardado en el servidor.' + (rk >= 2 && rk <= 4 ? ' Si por ese resultado se le había asignado el siguiente extraordinario y todavía no entra, también se le quita.' : '')
+          + (cerrado ? ' OJO: el horario de este examen ya cerró; para que lo pueda presentar, cambia el horario en «Ajustes» (si no, no podrá entrar).' : ''); },
       listo: function (f) { return 'Se borró el resultado de ' + f.nombre + '. Ya puede volver a presentarlo.'; } },
     quitar: { texto: 'Quitar acceso', clase: 'secondary', rpc: 'quitar_acceso_examen',
       pregunta: function (f) { return 'Quitar el acceso de ' + f.nombre + ' a este examen. Ya no le aparecerá el botón; se lo puedes devolver después.'; },
@@ -1316,11 +1320,21 @@
     devolver: { texto: 'Dar acceso', clase: 'secondary', rpc: 'devolver_acceso_examen',
       pregunta: function (f) { return 'Dar acceso a ' + f.nombre + ' a este examen. Le aparecerá el botón con el horario del examen.'; },
       listo: function (f) { return f.nombre + ' ya tiene acceso.'; } },
+    registro: { texto: 'Habilitar registro', clase: '', rpc: 'habilitar_registro',
+      cuerpo: function (f) { return { p_matriculas: [String(f.matricula)], p_habilitar: true }; },
+      pregunta: function (f) { return f.nombre + ' no tiene contraseña ni registro habilitado, así que no puede entrar a la app del alumno. ¿Le habilitas el registro? Entra con su matrícula ' + f.matricula + ' y crea su contraseña.'; },
+      listo: function (f) { return f.nombre + ' ya puede registrarse con su matrícula ' + f.matricula + '.'; } },
     no_presento: { texto: 'No presentó', clase: 'secondary', rpc: 'marcar_no_presento',
       pregunta: function (f, rk) { return 'Registrar a ' + f.nombre + ' como «No presentó», con calificación 0.' + (rk >= 2 && rk <= 4 ? ' Se le asignará solo el siguiente extraordinario.' : ''); },
       listo: function (f) { return f.nombre + ' quedó como «No presentó» (0).'; } }
   };
   function accionesDeFila(f) {
+    var base = accionesDeFilaPorEstado(f);
+    // PRISMAL MESH (15/dic/2026): quien todavía tiene que presentar y no puede entrar a la app (sin contraseña ni registro).
+    if (f.cuenta === 'sin_registro' && ['sin_entrar', 'programado', 'sin_asignar', 'bloqueado'].indexOf(f.estado) >= 0) base = ['registro'].concat(base);
+    return base;
+  }
+  function accionesDeFilaPorEstado(f) {
     switch (f.estado) {
       case 'contestando': case 'cerrando': return ['expulsar'];
       case 'terminado': case 'expulsado': case 'anulado': return f.resultado_id ? ['borrar'] : [];
@@ -1340,7 +1354,7 @@
     var v = est.vivo; if (!v || !v.confirmar || v.ejecutando) return;
     var c = v.confirmar, a = VIVO_ACCIONES[c.clave], f = c.fila;
     if (navigator.onLine === false) { v.errorAccion = 'No hay conexión. Inténtalo cuando tengas internet.'; pintarContenidoVivo(v.nodo); return; }
-    var cuerpo = c.clave === 'borrar' ? { p_resultado_id: Number(f.resultado_id) } : { p_materia_id: Number(v.materia.id), p_matricula: String(f.matricula) };
+    var cuerpo = a.cuerpo ? a.cuerpo(f) : c.clave === 'borrar' ? { p_resultado_id: Number(f.resultado_id) } : { p_materia_id: Number(v.materia.id), p_matricula: String(f.matricula) };
     v.ejecutando = true; v.errorAccion = ''; pintarContenidoVivo(v.nodo);
     sesionApi().rpc(a.rpc, cuerpo).then(function (r) {
       if (r && r.sinSesion) throw new Error('Inicia sesión en «☁ Alumnos» (administrador) para hacer esto.');
@@ -1361,7 +1375,7 @@
     var no = boton('Cancelar', 'secondary', function () { v.confirmar = null; v.errorAccion = ''; pintarContenidoVivo(v.nodo); });
     no.disabled = !!v.ejecutando;
     return h('div', { 'class': 'viv-confirmar' }, [
-      h('p', { style: 'margin:0 0 10px', text: a.pregunta(c.fila, rk) }),
+      h('p', { style: 'margin:0 0 10px', text: a.pregunta(c.fila, rk, v.datos) }),
       v.errorAccion ? h('p', { 'class': 'exa-aviso error', text: v.errorAccion }) : null,
       h('div', { 'class': 'row', style: 'margin:0' }, [si, no])
     ]);
@@ -1398,7 +1412,8 @@
       var sal = Number(f.salidas || 0);
       // Las clases tj-* solo cambian algo en la vista de celular (cada alumno se dibuja como tarjeta; ver styles.css).
       tb.appendChild(h('tr', {}, [
-        h('td', { 'class': 'tj-titulo' }, [h('div', { text: f.nombre, style: 'font-weight:600' }), h('div', { 'class': 'viv-sub', text: f.matricula + (f.asignado ? ' · asignado' : '') })]),
+        h('td', { 'class': 'tj-titulo' }, [h('div', { text: f.nombre, style: 'font-weight:600' }), h('div', { 'class': 'viv-sub', text: f.matricula + (f.asignado ? ' · asignado' : '') }),
+          f.cuenta && f.cuenta !== 'ok' ? h('div', { 'class': 'viv-cuenta viv-cuenta-' + f.cuenta, text: ({ sin_registro: 'No puede entrar a la app: sin contraseña ni registro', puede_registrarse: 'Aún no crea su contraseña', bloqueada: 'Cuenta bloqueada por intentos', no_existe: 'Sin cuenta en Supabase' })[f.cuenta] || f.cuenta }) : null]),
         h('td', { 'class': 'tj-meta', 'data-l': 'Grupo', text: f.grupo || '' }),
         h('td', { 'class': 'tj-lado' }, [h('span', { 'class': 'viv-estado viv-' + f.estado, text: VIVO_TEXTO[f.estado] || f.estado })]),
         h('td', { 'class': 'tj-ancho', text: detalleVivo(f, d, v.recibido || Date.now()) }),

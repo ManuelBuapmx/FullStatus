@@ -581,3 +581,31 @@ html.vista-celular .viv-confirmar{position:sticky;top:8px;z-index:5;box-shadow:0
 
 /* Ciclo escolar. */
 html.vista-celular .ciclo-conteos{grid-template-columns:1fr 1fr;}
+
+/* PRISMAL MESH (15/dic/2026): BUSCAR ALUMNO Y REVISIÓN DE ALUMNOS. */
+.modal-caja.modal-ancha{width:min(100%, 640px);max-height:min(86vh, 760px);display:flex;flex-direction:column;padding:0;}
+.modal-cabeza{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px;border-bottom:1px solid var(--line);}
+.modal-cabeza h2{margin:0;font-size:1.1rem;}
+.modal-x{padding:4px 10px;min-height:0;line-height:1.2;}
+.modal-cuerpo{padding:14px 18px 18px;overflow:auto;}
+.modal-cuerpo input[type=search]{width:100%;box-sizing:border-box;font-size:1rem;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px;}
+.modal-cuerpo input[type=search]:focus-visible{outline:2px solid var(--brand-accent);outline-offset:1px;}
+.busca-item, .rev-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:flex;flex-direction:column;gap:5px;}
+.rev-item span, .busca-item small, .rev-item small{color:var(--ink-soft);}
+.busca-ok{font-size:.88rem;color:#15803d;font-weight:600;}
+.busca-ok .link-sutil{font-weight:700;}
+.busca-mal{font-size:.88rem;color:var(--falta);font-weight:600;}
+.busca-cuenta{font-size:.84rem;color:var(--ink-soft);}
+.busca-cuenta.busca-sin_registro, .busca-cuenta.busca-bloqueada, .busca-cuenta.busca-no_existe{color:var(--falta);font-weight:600;}
+.busca-cuenta.busca-puede_registrarse{color:#b45309;}
+.busca-ex{margin:2px 0 0;padding-left:18px;font-size:.84rem;}
+.busca-ex li{margin:1px 0;}
+.rev-acciones{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px;}
+.rev-acciones select{min-width:140px;}
+.rev-card{border-left:4px solid var(--brand-accent);}
+.rev-card h2{font-size:1.02rem;}
+html.vista-celular .modal-caja.modal-ancha{max-height:88vh;border-radius:16px 16px 0 0;}
+html.vista-celular #pillBuscar span{display:inline;}
+.viv-cuenta{font-size:.74rem;font-weight:600;margin-top:2px;}
+.viv-cuenta-sin_registro, .viv-cuenta-bloqueada, .viv-cuenta-no_existe{color:var(--falta);}
+.viv-cuenta-puede_registrarse{color:#b45309;}

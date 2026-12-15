@@ -706,6 +706,7 @@
     var html = "";
 
     html += htmlAvisosCiclo();   // ciclo recién cerrado / este equipo tiene grupos de un ciclo ya cerrado
+    html += htmlRevisionGrupo();  // alumnos de este grupo en Supabase que no están en la lista, sin acceso a su examen…
     // (La sincronización con el celular y el Excel de Drive se ven y se usan desde el encabezado.)
     // APK de Admin: Google no permite su inicio de sesión dentro de la app, así que el Excel de Drive se maneja desde
     // Windows; aquí los grupos llegan (y regresan) por la sincronización entre equipos.
@@ -5464,6 +5465,7 @@
       }
       syncEstado.estado = "ok"; syncEstado.msg = ""; syncEstado.ultima = Date.now();
       if(recibidos){
+        setTimeout(revisarAlumnos, 1500);
         syncEstado.msg = "Llegaron cambios de " + recibidos + " grupo(s).";
         redibujarTrasSync();
         if(ES_WINDOWS && cambiosPendientes) autoSincronizarCambios();
@@ -5484,6 +5486,312 @@
     var b = ev.target && ev.target.closest ? ev.target.closest("#btnSyncAhora") : null;
     if(b) syncEquipos();
   });
+
+  // =========================================================
+  // BUSCAR ALUMNO Y REVISIÓN DE ALUMNOS (15/dic/2026, PRISMAL MESH)
+  // =========================================================
+  // Para que no vuelva a pasar «no encuentro a un alumno» (Amador Luna Damián: tenía cuenta, exámenes y calificaciones en
+  // Supabase, pero no estaba en la lista de 7A, así que no salía en Pasar lista, Historial, Calificaciones ni Cuentas).
+  //  - «Buscar alumno» (encabezado): por nombre (en cualquier orden, sin acentos, palabras incompletas) o matrícula, en tus
+  //    listas y en Supabase (RPC buscar_alumno). Dice en qué lista está, su cuenta y sus exámenes, y deja agregarlo a la
+  //    lista de su grupo o habilitarle el registro.
+  //  - Revisión automática (RPC revision_alumnos, al abrir y cada 10 min): compara tus listas con Supabase y avisa en el
+  //    encabezado («N alumnos por revisar») y en Grupos: alumnos de tu grupo en Supabase que no están en tu lista, alumnos con
+  //    examen por presentar que no están en ninguna lista o que no pueden entrar a la app. «No es de este grupo» lo deja de
+  //    avisar (se guarda en el grupo y se sincroniza).
+  var REV_CADA_MS = 10 * 60 * 1000;
+  var revAl = {estado: "idle", datos: null, ts: 0, msg: ""};
+  var buscador = {texto: "", local: [], remoto: null, estado: "idle", msg: "", timer: null, nodo: null};
+
+  function tokensNombre(t){ return claveTexto(t).split(" ").filter(Boolean); }
+  function nombreCoincide(nombre, consulta){
+    var tn = tokensNombre(nombre), tq = tokensNombre(consulta);
+    if(!tq.length) return false;
+    return tq.every(function(q){ return tn.some(function(w){ return w.indexOf(q) === 0; }); });
+  }
+  function mismoAlumno(a, b){
+    var ta = tokensNombre(a).sort().join(" "), tb = tokensNombre(b).sort().join(" ");
+    return !!ta && ta === tb;
+  }
+  function gruposConAlumno(nombre){
+    return state.grupos.filter(function(g){ return g.estudiantes.some(function(e){ return mismoAlumno(e.nombre, nombre); }); });
+  }
+  function grupoLocalPorNombre(grupoSupabase){
+    var k = claveTexto(grupoSupabase).replace(/ /g, "");
+    if(!k) return null;
+    return state.grupos.find(function(g){ return claveTexto(g.grupoBase || g.nombre).replace(/ /g, "") === k; }) || null;
+  }
+  function agregarAlumnoALista(g, nombre){
+    if(!g || !nombre) return false;
+    if(g.estudiantes.some(function(e){ return mismoAlumno(e.nombre, nombre); })){ showToast(nombre + " ya está en la lista de " + g.nombre + "."); return false; }
+    g.estudiantes.push({id: uid(), nombre: String(nombre).trim().toUpperCase()});
+    if(typeof matPorGrupo !== "undefined" && matPorGrupo[g.id]) delete matPorGrupo[g.id];   // que vuelva a consultar matrículas
+    saveState();
+    showToast(nombre + " se agregó a la lista de " + g.nombre + ".");
+    return true;
+  }
+  function ignorarEnRevision(g, matricula){
+    if(!g || !matricula) return;
+    if(!Array.isArray(g.revisionIgnorados)) g.revisionIgnorados = [];
+    if(g.revisionIgnorados.indexOf(String(matricula)) < 0) g.revisionIgnorados.push(String(matricula));
+    saveState(false);
+  }
+  async function habilitarRegistroAlumno(matricula, nombre){
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc){ showToast("Falta cargar supabase-asistencias.js."); return false; }
+    try{
+      var r = await api.rpc("habilitar_registro", {p_matriculas: [String(matricula)], p_habilitar: true});
+      if(r && r.sinSesion){ showToast("Inicia sesión en «☁ Alumnos» (administrador)."); return false; }
+      if(r && r.actualizados === 0){ showToast(nombre + " ya tiene contraseña: si no la recuerda, restablécela en Cuentas de alumnos."); return false; }
+      showToast(nombre + " ya puede registrarse en la app del alumno con su matrícula " + matricula + ".");
+      return true;
+    }catch(e){ showToast("No se pudo habilitar el registro: " + ((e && e.message) || e)); return false; }
+  }
+  var TEXTO_CUENTA = {ok: "Cuenta activa", puede_registrarse: "Aún no crea su contraseña (registro habilitado)", sin_registro: "Sin contraseña y sin registro habilitado: no puede entrar a la app", bloqueada: "Cuenta bloqueada por intentos fallidos", no_existe: "No existe en Supabase"};
+  function textoEstadoExamen(x){
+    if(x.estado === "presentado") return x.motivo === "no_presento" ? "No presentó (0)" : x.motivo === "expulsado" ? "Expulsado (0)" : (x.correctas + "/" + x.total);
+    return {disponible: "Puede presentarlo ahora", aun_no_abre: "Aún no abre", cerrado: "Horario cerrado sin presentar", no_asignado: "Sin asignar", desactivado: "Examen desactivado", otra_version: "Tiene otra versión"}[x.estado] || x.estado;
+  }
+
+  // ---------- Revisión automática ----------
+  function grupoParaRevision(g){
+    return {id: g.id, nombre: g.grupoBase || g.nombre, materia: g.materia || "", ignorados: g.revisionIgnorados || [],
+            alumnos: g.estudiantes.map(function(e){ return {id: String(e.id), nombre: e.nombre}; })};
+  }
+  async function revisarAlumnos(){
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc || !navigator.onLine || !state.grupos.length || revAl.estado === "cargando") return;
+    revAl.estado = "cargando";
+    try{
+      var r = await api.rpc("revision_alumnos", {p_grupos: state.grupos.map(grupoParaRevision)});
+      if(r && r.sinSesion){ revAl.estado = "sinSesion"; revAl.datos = null; }
+      else { revAl.estado = "ok"; revAl.datos = r; revAl.ts = Date.now(); }
+    }catch(e){ revAl.estado = "error"; revAl.msg = (e && e.message) || String(e); }
+    pintarRevision();
+  }
+  // Pendientes que piden hacer algo (los que cuentan en el aviso del encabezado).
+  function pendientesRevision(){
+    var d = revAl.datos, lista = [];
+    if(!d) return lista;
+    (d.grupos || []).forEach(function(r){
+      var g = state.grupos.find(function(x){ return x.id === r.id; });
+      if(!g) return;
+      (r.fuera_de_lista || []).forEach(function(a){ lista.push({tipo: "fuera", g: g, a: a}); });
+      (r.sin_registro || []).forEach(function(a){ lista.push({tipo: "registro", g: g, a: a}); });
+    });
+    var vistos = {};
+    (d.sin_grupo || []).forEach(function(a){
+      if(vistos[a.matricula]) return; vistos[a.matricula] = true;
+      lista.push({tipo: "singrupo", g: grupoLocalPorNombre(a.grupo), a: a});
+    });
+    return lista;
+  }
+  function htmlPendiente(p){
+    var a = p.a, h = '<div class="rev-item" data-rev-mat="'+esc(a.matricula)+'">';
+    if(p.tipo === "fuera"){
+      h += '<div><b>'+esc(a.nombre)+'</b> <small>'+esc(a.matricula)+'</small><br><span>Está en '+esc(p.g.nombre)+' en Supabase'+(a.examenes ? ' y tiene '+a.examenes+' examen(es)' : '')+', pero no en tu lista: no sale en Pasar lista, Historial, Calificaciones ni Cuentas.</span></div>';
+      h += '<div class="rev-acciones"><button class="btn" data-rev-agregar="'+esc(p.g.id)+'" data-rev-nombre="'+esc(a.nombre)+'">Agregar a '+esc(p.g.nombre)+'</button><button class="btn secondary" data-rev-ignorar="'+esc(p.g.id)+'">No es de este grupo</button></div>';
+    } else if(p.tipo === "singrupo"){
+      h += '<div><b>'+esc(a.nombre)+'</b> <small>'+esc(a.matricula)+' · grupo '+esc(a.grupo || "—")+'</small><br><span>Tiene por presentar «'+esc(a.examen)+'» y no está en ninguna de tus listas.</span></div>';
+      h += '<div class="rev-acciones">' + (p.g ? '<button class="btn" data-rev-agregar="'+esc(p.g.id)+'" data-rev-nombre="'+esc(a.nombre)+'">Agregar a '+esc(p.g.nombre)+'</button>' : '<span class="helptext" style="margin:0;">No tienes un grupo «'+esc(a.grupo || "")+'». Búscalo en «Buscar alumno» para agregarlo a otro.</span>') + '</div>';
+    } else {
+      h += '<div><b>'+esc(a.nombre)+'</b> <small>'+esc(a.matricula)+' · '+esc(p.g.nombre)+'</small><br><span>Tiene por presentar «'+esc(a.examen)+'» y no puede entrar a la app: '+esc(a.cuenta === "bloqueada" ? "su cuenta está bloqueada por intentos fallidos (se desbloquea sola o restablécela en Cuentas)." : "no tiene contraseña ni registro habilitado.")+'</span></div>';
+      if(a.cuenta !== "bloqueada") h += '<div class="rev-acciones"><button class="btn" data-rev-registro="'+esc(a.matricula)+'" data-rev-nombre="'+esc(a.nombre)+'">Habilitar registro</button></div>';
+    }
+    return h + '</div>';
+  }
+  // Información que no cuenta en el aviso (no siempre hay algo que hacer desde aquí).
+  function htmlInfoRevision(soloGrupo){
+    var d = revAl.datos, h = "";
+    if(!d) return h;
+    (d.grupos || []).forEach(function(r){
+      var g = state.grupos.find(function(x){ return x.id === r.id; });
+      if(!g || (soloGrupo && g.id !== soloGrupo)) return;
+      if((r.sin_cuenta || []).length) h += '<p class="helptext"><b>'+esc(g.nombre)+':</b> '+r.sin_cuenta.length+' alumno(s) de tu lista no existen en Supabase, así que no ven su asistencia ni pueden presentar exámenes: '+esc(r.sin_cuenta.map(function(x){ return x.nombre; }).join(", "))+'. Revisa que el nombre esté igual que en la lista oficial o pide que los den de alta.</p>';
+      if((r.nombre_distinto || []).length) h += '<p class="helptext"><b>'+esc(g.nombre)+':</b> nombres que solo se parecen a los de Supabase: '+esc(r.nombre_distinto.map(function(x){ return x.nombre + " ≈ " + x.sugerido; }).join("; "))+'. Corrígelos para que se relacionen siempre.</p>';
+    });
+    return h;
+  }
+  function pintarRevision(){
+    var pill = document.getElementById("pillRevision"), t = document.getElementById("pillRevisionTxt");
+    var pend = pendientesRevision();
+    if(pill && t){
+      pill.hidden = !pend.length;
+      t.textContent = pend.length === 1 ? "1 alumno por revisar" : pend.length + " alumnos por revisar";
+    }
+    var tarjeta = document.getElementById("cardRevisionGrupo");
+    if(tarjeta) tarjeta.outerHTML = htmlRevisionGrupo();
+    var modal = document.getElementById("modalRevision");
+    if(modal) pintarModalRevision(modal);
+  }
+  // Tarjeta en Grupos con lo pendiente del grupo activo.
+  function htmlRevisionGrupo(){
+    var g = grupoActivo();
+    var pend = pendientesRevision().filter(function(p){ return p.g && g && p.g.id === g.id; });
+    if(!pend.length) return '<div id="cardRevisionGrupo" hidden></div>';
+    return '<div class="card rev-card" id="cardRevisionGrupo"><h2>Revisa a estos alumnos de '+esc(g.nombre)+'</h2>' + pend.map(htmlPendiente).join("") + '</div>';
+  }
+  function abrirModal(id, titulo){
+    var viejo = document.getElementById(id);
+    if(viejo) viejo.remove();
+    var fondo = document.createElement("div");
+    fondo.className = "modal-fondo"; fondo.id = id;
+    fondo.innerHTML = '<div class="modal-caja modal-ancha" role="dialog" aria-modal="true" aria-label="'+esc(titulo)+'"><div class="modal-cabeza"><h2>'+esc(titulo)+'</h2><button class="btn secondary modal-x" aria-label="Cerrar">✕</button></div><div class="modal-cuerpo"></div></div>';
+    function cerrar(){ fondo.remove(); document.removeEventListener("keydown", tecla); }
+    function tecla(ev){ if(ev.key === "Escape") cerrar(); }
+    fondo.addEventListener("click", function(ev){ if(ev.target === fondo) cerrar(); });
+    fondo.querySelector(".modal-x").addEventListener("click", cerrar);
+    document.addEventListener("keydown", tecla);
+    document.body.appendChild(fondo);
+    return fondo;
+  }
+  function pintarModalRevision(fondo){
+    var cuerpo = fondo.querySelector(".modal-cuerpo");
+    var pend = pendientesRevision();
+    var h = "";
+    if(revAl.estado === "cargando") h += '<p class="helptext">Revisando…</p>';
+    if(revAl.estado === "sinSesion") h += '<p class="helptext">Inicia sesión en «☁ Alumnos» (administrador) para revisar tus listas contra Supabase.</p>';
+    if(revAl.estado === "error") h += '<p class="exa-aviso error">'+esc(revAl.msg)+'</p>';
+    if(revAl.estado === "ok") h += '<p class="helptext" style="margin-top:0;">Tus listas comparadas con Supabase a las '+esc(textoHoraSync(revAl.ts))+'</p>';
+    h += pend.length ? pend.map(htmlPendiente).join("") : (revAl.estado === "ok" ? '<p><b>Todo en orden:</b> todos los alumnos de tus grupos en Supabase están en tus listas y pueden entrar a sus exámenes.</p>' : "");
+    h += htmlInfoRevision();
+    h += '<div class="row" style="justify-content:flex-end;margin-top:12px;"><button class="btn secondary" data-rev-otra-vez="1">Revisar otra vez</button></div>';
+    cuerpo.innerHTML = h;
+  }
+  function abrirRevision(){
+    var fondo = abrirModal("modalRevision", "Alumnos por revisar");
+    pintarModalRevision(fondo);
+    if(revAl.estado !== "cargando" && Date.now() - revAl.ts > 60000) revisarAlumnos();
+  }
+
+  // ---------- Buscar alumno ----------
+  function buscarLocal(texto){
+    var res = [], q = String(texto || "").trim();
+    if(q.length < 2) return res;
+    var esMat = /^\d{4,}$/.test(q);
+    state.grupos.forEach(function(g){
+      var cacheM = typeof matPorGrupo !== "undefined" ? matPorGrupo[g.id] : null;
+      g.estudiantes.forEach(function(e){
+        var fm = cacheM && cacheM.estado === "ok" ? cacheM.filas[e.id] : null;
+        var mat = fm && fm.matricula ? String(fm.matricula) : "";
+        if(esMat ? (mat && mat.indexOf(q) === 0) : nombreCoincide(e.nombre, q)) res.push({g: g, e: e, matricula: mat});
+      });
+    });
+    return res;
+  }
+  function pintarBuscador(){
+    var fondo = document.getElementById("modalBuscar");
+    if(!fondo) return;
+    var caja = fondo.querySelector(".busca-res");
+    var b = buscador, q = b.texto.trim(), h = "";
+    if(q.length < 2){ caja.innerHTML = '<p class="helptext">Escribe al menos 2 letras del nombre (en cualquier orden) o la matrícula.</p>'; return; }
+    var usados = {};
+    (b.remoto || []).forEach(function(a){
+      var listas = gruposConAlumno(a.nombre);
+      b.local.forEach(function(l){ if(mismoAlumno(l.e.nombre, a.nombre) || (l.matricula && l.matricula === String(a.matricula))){ usados[l.g.id + "|" + l.e.id] = true; if(listas.indexOf(l.g) < 0) listas.push(l.g); } });
+      var gSuyo = grupoLocalPorNombre(a.grupo);
+      h += '<div class="busca-item"><div class="busca-nombre"><b>'+esc(a.nombre)+'</b> <small>'+esc(a.matricula)+' · grupo '+esc(a.grupo || "—")+(a.activo ? "" : " · inactivo")+'</small></div>';
+      h += listas.length ? '<div class="busca-ok">En tu lista de '+listas.map(function(g){ return '<button class="link-sutil" data-busca-ir="'+esc(g.id)+'">'+esc(g.nombre)+'</button>'; }).join(", ")+'</div>'
+                         : '<div class="busca-mal">No está en ninguna de tus listas: no sale en Pasar lista, Historial, Calificaciones ni Cuentas.</div>';
+      h += '<div class="busca-cuenta busca-'+esc(a.cuenta)+'">'+esc(TEXTO_CUENTA[a.cuenta] || a.cuenta)+'</div>';
+      if((a.examenes || []).length){
+        h += '<ul class="busca-ex">' + a.examenes.map(function(x){ return '<li>'+esc(x.nombre)+': <b>'+esc(textoEstadoExamen(x))+'</b>'+(x.asignado && x.estado !== "presentado" ? ' <small>(asignado)</small>' : '')+'</li>'; }).join("") + '</ul>';
+      }
+      var acc = "";
+      if(!listas.length && gSuyo) acc += '<button class="btn" data-rev-agregar="'+esc(gSuyo.id)+'" data-rev-nombre="'+esc(a.nombre)+'">Agregar a '+esc(gSuyo.nombre)+'</button>';
+      if(!listas.length && !gSuyo && state.grupos.length){
+        acc += '<select class="busca-grupo" aria-label="Grupo al que se agrega">' + state.grupos.map(function(g){ return '<option value="'+esc(g.id)+'">'+esc(g.nombre)+'</option>'; }).join("") + '</select><button class="btn secondary" data-busca-agregar-sel="1" data-rev-nombre="'+esc(a.nombre)+'">Agregar a este grupo</button>';
+      }
+      if(a.cuenta === "sin_registro") acc += '<button class="btn secondary" data-rev-registro="'+esc(a.matricula)+'" data-rev-nombre="'+esc(a.nombre)+'">Habilitar registro</button>';
+      if(acc) h += '<div class="rev-acciones">' + acc + '</div>';
+      h += '</div>';
+    });
+    // En tus listas pero no encontrados en Supabase (o sin sesión).
+    b.local.forEach(function(l){
+      if(usados[l.g.id + "|" + l.e.id]) return;
+      h += '<div class="busca-item"><div class="busca-nombre"><b>'+esc(l.e.nombre)+'</b>'+(l.matricula ? ' <small>'+esc(l.matricula)+'</small>' : '')+'</div><div class="busca-ok">En tu lista de <button class="link-sutil" data-busca-ir="'+esc(l.g.id)+'">'+esc(l.g.nombre)+'</button></div>'
+        + (b.estado === "ok" && b.remoto ? '<div class="busca-mal">No se encontró en Supabase con ese nombre: no ve su asistencia ni puede presentar exámenes. Revisa que el nombre esté igual que en la lista oficial.</div>' : '') + '</div>';
+    });
+    if(b.estado === "cargando") h += '<p class="helptext">Buscando en Supabase…</p>';
+    if(b.estado === "sinSesion") h += '<p class="helptext">Inicia sesión en «☁ Alumnos» para buscar también en Supabase (cuentas y exámenes).</p>';
+    if(b.estado === "error") h += '<p class="exa-aviso error">'+esc(b.msg)+'</p>';
+    if(!h) h = '<p class="helptext">No hay ningún alumno con «'+esc(q)+'» en tus listas ni en Supabase.</p>';
+    caja.innerHTML = h;
+  }
+  async function buscarRemoto(q){
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc || !navigator.onLine){ buscador.estado = "idle"; buscador.remoto = null; pintarBuscador(); return; }
+    buscador.estado = "cargando"; pintarBuscador();
+    try{
+      var r = await api.rpc("buscar_alumno", {p_texto: q});
+      if(buscador.texto.trim() !== q) return;   // ya se escribió otra cosa
+      if(r && r.sinSesion){ buscador.estado = "sinSesion"; buscador.remoto = null; }
+      else { buscador.estado = "ok"; buscador.remoto = Array.isArray(r) ? r : []; }
+    }catch(e){ buscador.estado = "error"; buscador.msg = (e && e.message) || String(e); }
+    pintarBuscador();
+  }
+  function abrirBuscador(){
+    var fondo = abrirModal("modalBuscar", "Buscar alumno");
+    fondo.querySelector(".modal-cuerpo").innerHTML = '<input type="search" id="inputBuscarAlumno" placeholder="Nombre (en cualquier orden) o matrícula" autocomplete="off"><div class="busca-res"></div>';
+    var input = fondo.querySelector("#inputBuscarAlumno");
+    input.value = buscador.texto;
+    input.addEventListener("input", function(){
+      buscador.texto = input.value;
+      buscador.local = buscarLocal(input.value);
+      buscador.remoto = null; buscador.estado = "idle";
+      pintarBuscador();
+      clearTimeout(buscador.timer);
+      var q = input.value.trim();
+      if(q.length >= 2) buscador.timer = setTimeout(function(){ buscarRemoto(q); }, 350);
+    });
+    pintarBuscador();
+    setTimeout(function(){ input.focus(); input.select(); }, 30);
+    if(buscador.texto.trim().length >= 2){ buscador.local = buscarLocal(buscador.texto); buscarRemoto(buscador.texto.trim()); }
+  }
+
+  // ---------- Acciones (un solo manejador para el buscador, la revisión y la tarjeta de Grupos) ----------
+  document.addEventListener("click", async function(ev){
+    var t = ev.target && ev.target.closest ? ev.target : null;
+    if(!t) return;
+    var bAg = t.closest("[data-rev-agregar]"), bIg = t.closest("[data-rev-ignorar]"), bReg = t.closest("[data-rev-registro]");
+    var bIr = t.closest("[data-busca-ir]"), bSel = t.closest("[data-busca-agregar-sel]"), bOtra = t.closest("[data-rev-otra-vez]");
+    if(bAg){
+      var g = state.grupos.find(function(x){ return x.id === bAg.getAttribute("data-rev-agregar"); });
+      if(agregarAlumnoALista(g, bAg.getAttribute("data-rev-nombre"))){ render(); pintarBuscador(); revisarAlumnos(); }
+    } else if(bSel){
+      var sel = bSel.parentNode.querySelector(".busca-grupo");
+      var g2 = sel && state.grupos.find(function(x){ return x.id === sel.value; });
+      if(agregarAlumnoALista(g2, bSel.getAttribute("data-rev-nombre"))){ render(); pintarBuscador(); revisarAlumnos(); }
+    } else if(bIg){
+      var item = bIg.closest("[data-rev-mat]");
+      var g3 = state.grupos.find(function(x){ return x.id === bIg.getAttribute("data-rev-ignorar"); });
+      if(item && g3){ ignorarEnRevision(g3, item.getAttribute("data-rev-mat")); revisarAlumnos(); }
+    } else if(bReg){
+      bReg.disabled = true;
+      if(await habilitarRegistroAlumno(bReg.getAttribute("data-rev-registro"), bReg.getAttribute("data-rev-nombre"))){
+        revisarAlumnos();
+        if(buscador.texto.trim().length >= 2) buscarRemoto(buscador.texto.trim());
+      } else bReg.disabled = false;
+    } else if(bIr){
+      var m = document.getElementById("modalBuscar"); if(m) m.remove();
+      cambiarGrupoActivo(bIr.getAttribute("data-busca-ir"));
+      if(currentTab === "resultados" || currentTab === "examenes") setTab("grupos");
+    } else if(bOtra){
+      revAl.ts = 0; revisarAlumnos(); pintarRevision();
+    }
+  });
+  (function(){
+    var pb = document.getElementById("pillBuscar"); if(pb) pb.addEventListener("click", abrirBuscador);
+    var pr = document.getElementById("pillRevision"); if(pr) pr.addEventListener("click", abrirRevision);
+    // Ctrl+K o Ctrl+F (fuera de un campo) abre el buscador.
+    document.addEventListener("keydown", function(ev){
+      var enCampo = ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName);
+      if((ev.ctrlKey || ev.metaKey) && (ev.key === "k" || ev.key === "K" || ((ev.key === "f" || ev.key === "F") && !enCampo))){ ev.preventDefault(); abrirBuscador(); }
+    });
+  })();
+  setTimeout(revisarAlumnos, 6000);
+  setInterval(function(){ if(!document.hidden && navigator.onLine) revisarAlumnos(); }, REV_CADA_MS);
+  window.addEventListener("fullstatus-sesion-iniciada", function(){ setTimeout(revisarAlumnos, 2500); });
 
   // =========================================================
   // VISTA DE CELULAR (14/dic/2026, PRISMAL MESH)

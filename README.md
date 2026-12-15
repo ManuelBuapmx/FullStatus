@@ -155,6 +155,19 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## Buscar alumno y revisión de alumnos
+
+Desde el 15/dic/2026, para que no vuelva a pasar «no encuentro a un alumno» (Amador Luna Damián tenía cuenta, exámenes y calificaciones en Supabase pero no estaba en la lista de 7A, así que no salía en Pasar lista, Historial, Calificaciones ni Cuentas). Sección «BUSCAR ALUMNO Y REVISIÓN DE ALUMNOS» de `app.js`.
+
+- **Buscar alumno** (botón del encabezado, o Ctrl+K): por nombre en cualquier orden, sin acentos y con palabras incompletas («luna dami»), o por matrícula. Busca en tus listas y en Supabase (RPC `buscar_alumno`) y dice en qué lista está (con enlace al grupo), el estado de su cuenta y sus exámenes (resultado o si aún no abre / está cerrado / sin asignar). Si no está en ninguna lista: «Agregar a 7A» (su grupo) o a otro grupo; si no puede entrar a la app: «Habilitar registro».
+- **Revisión automática** (RPC `revision_alumnos`, 6 s después de abrir, cada 10 min, al iniciar sesión y cuando llegan cambios de otro equipo): compara todas tus listas con Supabase. Lo que pide hacer algo aparece en el encabezado («⚠ N alumnos por revisar», abre el panel) y en Grupos, en la tarjeta «Revisa a estos alumnos de …» del grupo activo:
+  - alumno de tu grupo en Supabase (activo o con exámenes) que **no está en tu lista** → «Agregar a …» o «No es de este grupo» (se guarda en `grupo.revisionIgnorados` y se sincroniza con los otros equipos);
+  - alumno con **examen por presentar de tus materias que no está en ninguna de tus listas** → «Agregar a …» si tienes su grupo;
+  - alumno de tu lista con **examen por presentar que no puede entrar a la app** (sin contraseña ni registro, o bloqueado) → «Habilitar registro».
+  En el panel también se informa, sin contar en el aviso: alumnos de tu lista que no existen en Supabase (no ven su asistencia ni pueden presentar) y nombres que solo se parecen a los de Supabase.
+- **En vivo** (Exámenes): cada alumno muestra si no puede entrar a la app («No puede entrar a la app: sin contraseña ni registro», «Aún no crea su contraseña», «Cuenta bloqueada») y, si todavía tiene que presentar, el botón **Habilitar registro**. «Borrar resultado» avisa si el horario del examen ya cerró (hay que cambiarlo en Ajustes para que pueda entrar).
+- **Supabase** (migración `revision_y_busqueda_de_alumnos`): `_estado_cuenta`, `revision_alumnos(p_grupos)`, `buscar_alumno(p_texto)` (solo administradores) y `examen_en_vivo` devuelve `cuenta` por alumno. Relaciona nombres igual que `consultar_matriculas` (sin importar el orden de las palabras).
+
 ## Encabezado único
 
 Desde el 14/dic/2026 (`index.html`, sección «ENCABEZADO ÚNICO» de `app.js` y de `styles.css`):
@@ -198,6 +211,12 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-15 14:00 (México) — Buscar alumno y revisión automática de alumnos (Windows y APK)
+- **Pedido:** «Prevé ese tipo de problemas, ya que no quiero que vuelva a pasar que no encuentro a un alumno».
+- **Qué se agregó:** «Buscar alumno» en el encabezado (Ctrl+K), revisión automática de tus listas contra Supabase con aviso en el encabezado y tarjeta en Grupos, y en «En vivo» el estado de la cuenta con «Habilitar registro» y el aviso de horario cerrado al borrar un resultado. Ver «Buscar alumno y revisión de alumnos».
+- **Revisión con los datos reales de hoy:** todas tus listas coinciden con Supabase (los nombres escritos en otro orden, como «CRISTIAN RAMIREZ HERNANDEZ», ya se relacionan bien); solo en **10A** hay 12 alumnos de tu lista que no existen en Supabase (no ven su asistencia ni pueden presentar exámenes).
+- **Probado:** RPC en una transacción revertida con los datos reales (7A sin Damián lo detecta; buscar «damian luna», «24324002» y «barrien edu» lo encuentran; un alumno con examen pendiente y sin registro aparece). En la app (Windows a 1366 px y el APK a 390 px, con la lista real de 7A sin Damián): el aviso del encabezado, la tarjeta de Grupos, agregar, «No es de este grupo», habilitar registro, la búsqueda y «En vivo» con el botón de registro; sin errores.
 
 ### 2026-12-15 11:40 (México) — Calificaciones: el Extraordinario 2 ya aparece (7A Inglés VI U3)
 - **Pedido:** «No veo el extra 2» (7A, Unidad 3, Calificaciones: la etapa llegaba solo hasta Extraordinario 1, con la columna vacía).
