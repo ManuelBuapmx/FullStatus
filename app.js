@@ -3554,18 +3554,59 @@
     return {listas: listas, disponibles: disponibles};
   }
   // Carga para el servidor (RPC publicar_etapas): una etapa de una unidad, con la calificación (o vacío) de cada alumno de su lista.
-  function armarPayloadEtapa(g, unidad, r, et, etapaId){
+  // CAMBIO (15/dic/2026, «¿Por qué no se publicaron solos?»): solo se mandan las celdas con calificación. Una celda vacía ya no
+  // borra lo publicado: el examen en línea se publica solo en Supabase al terminarlo y el «No presentó» (0) al cerrar el
+  // horario, y una celda vacía en este equipo (exámenes sin cargar, nombre que no se relacionó) no debe quitarlo.
+  // soloIds (opcional): solo esos alumnos (publicación automática de lo que se acaba de escribir).
+  function armarPayloadEtapa(g, unidad, r, et, etapaId, soloIds){
     var lista = et.listas[etapaId] || [];
     var mapa = (r.datos.etapas && r.datos.etapas[etapaId]) || {};
+    var alumnos = [];
+    lista.forEach(function(x){
+      if(soloIds && !soloIds[x.est.id]) return;
+      var raw = mapa[x.est.id];
+      if(raw == null || String(raw).trim() === "" || !isFinite(numCalif(raw))) return;
+      alumnos.push({nombre: x.est.nombre, calificacion: String(Math.min(10, numCalif(raw)))});
+    });
     return {grupos: [{
       id: String(g.id), nombre: g.grupoBase || g.nombre || "", materia: g.materia || "", minimo: CALIF_MINIMA[r.modeloId],
-      etapas: [{unidad: unidad.nombre, etapa: etapaId, alumnos: lista.map(function(x){
-        var raw = mapa[x.est.id];
-        var cap = !(raw == null || String(raw).trim() === "");
-        return {nombre: x.est.nombre, calificacion: cap ? String(Math.min(10, numCalif(raw))) : null};
-      })}]
+      etapas: [{unidad: unidad.nombre, etapa: etapaId, alumnos: alumnos}]
     }]};
   }
+  // Publicación automática de lo que se escribe a mano en Remedial/Extraordinarios (examen en papel, corrección del profesor):
+  // 5 s después de dejar de escribir, sin tener que apretar «Publicar». Solo los alumnos cuya celda cambió.
+  var etapaAutoPend = {}, etapaAutoTimer = null, etapaAutoMsg = "";
+  function programarEtapaAuto(gid, uid, etapaId, estId){
+    var k = gid + "|" + uid + "|" + etapaId;
+    (etapaAutoPend[k] = etapaAutoPend[k] || {gid: gid, uid: uid, etapa: etapaId, ids: {}}).ids[estId] = true;
+    clearTimeout(etapaAutoTimer);
+    etapaAutoTimer = setTimeout(publicarEtapaAuto, 5000);
+  }
+  async function publicarEtapaAuto(){
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc || !navigator.onLine) return;   // queda pendiente: se reintenta en el siguiente cambio o al volver la conexión
+    var pend = etapaAutoPend; etapaAutoPend = {};
+    var total = 0, errores = 0;
+    for(var k in pend){
+      var p = pend[k];
+      var g = state.grupos.find(function(x){ return x.id === p.gid; });
+      var u = g && unidadesDelGrupo(g).find(function(x){ return x.id === p.uid; });
+      if(!g || !u) continue;
+      try{
+        var r = calcularCalificaciones(g, u), et = listasEtapasCalif(r, alumnosConExamenPorEtapa(g, u));
+        var payload = armarPayloadEtapa(g, u, r, et, p.etapa, p.ids);
+        if(!payload.grupos[0].etapas[0].alumnos.length) continue;
+        var res = await api.rpc("publicar_etapas", {p_payload: payload});
+        if(res && res.sinSesion){ etapaAutoPend[k] = p; continue; }
+        total += (res && res.registros) || 0;
+      }catch(e){ errores++; etapaAutoPend[k] = p; console.warn("[etapas] No se pudo publicar solo:", e && e.message || e); }
+    }
+    var hora = new Date().toLocaleTimeString("es-MX", {hour: "2-digit", minute: "2-digit"});
+    etapaAutoMsg = errores ? "No se pudo publicar lo último (se reintenta en el siguiente cambio)." : (total ? "Publicado solo (" + hora + ")." : etapaAutoMsg);
+    var el = document.getElementById("etapaAutoMsg");
+    if(el) el.textContent = etapaAutoMsg;
+  }
+  window.addEventListener("online", function(){ if(Object.keys(etapaAutoPend).length){ clearTimeout(etapaAutoTimer); etapaAutoTimer = setTimeout(publicarEtapaAuto, 2000); } });
   // Calificación de extraordinario POR MATERIA (la calcula Supabase): 1 remedial reprobado → ese extraordinario; 2 o más →
   // promedio de sus extraordinarios (hacia abajo); con pendientes → 0 y leyenda; examen cerrado sin presentar cuenta 0.
   var extGrupo = {};   // grupo.id → {filas, cargando, intentado, error}
@@ -3629,7 +3670,8 @@
     } else if(auto && auto.estado === "sinSesion"){
       h += '<p class="helptext" style="margin-top:6px;">Inicia sesión en ☁ Alumnos (administrador) para traer las calificaciones del examen de '+esc(etapa.nombre)+'.</p>';
     }
-    h += '<div class="row" style="margin-top:10px;"><button class="btn" id="btnPublicarEtapa"'+(etapaPublicando ? ' disabled' : '')+'>'+(etapaPublicando ? 'Publicando…' : 'Publicar '+esc(etapa.nombre)+' a los alumnos')+'</button></div>';
+    h += '<p class="helptext" style="margin-top:8px;"><b>Se publica solo:</b> el examen en línea en cuanto el alumno lo termina, «No presentó» (0) al cerrar el horario y lo que escribas aquí a los 5 segundos. <span id="etapaAutoMsg">'+esc(etapaAutoMsg)+'</span></p>';
+    h += '<div class="row" style="margin-top:6px;"><button class="btn secondary" id="btnPublicarEtapa"'+(etapaPublicando ? ' disabled' : '')+'>'+(etapaPublicando ? 'Publicando…' : 'Publicar toda la lista otra vez')+'</button></div>';
     h += '<p class="helptext" style="margin-top:6px;"><b>Máximo '+TOPE_REGULARIZACION+':</b> el remedial y los extraordinarios se publican con una calificación máxima de '+TOPE_REGULARIZACION+' y <b>no sustituyen</b> la calificación de la unidad; el alumno ve que aprobó en esta etapa y su historial de reprobaciones.</p>';
     h += '<p class="helptext" style="margin-top:6px;">Los alumnos que aprobaron ven su calificación de '+esc(etapa.nombre)+' en FullStatus Student; a los que no, se les muestra el siguiente examen con el botón inactivo hasta que lo abras.</p>';
     if(etapaPubMsg) h += '<p class="helptext" style="white-space:pre-line;">'+esc(etapaPubMsg)+'</p>';
@@ -4526,6 +4568,7 @@
         if(!b.etapas[etp]) b.etapas[etp] = {};
         b.etapas[etp][eid] = inp.value;
         guardarCalificaciones();
+        programarEtapaAuto(g2.id, u2.id, etp, eid);   // se publica sola (15/dic/2026)
       }
       inp.addEventListener("input", guardarEtapa);
       // Al terminar de escribir se redibuja: el resultado y las etapas siguientes dependen de esta calificación.

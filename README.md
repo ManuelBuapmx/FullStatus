@@ -213,6 +213,15 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-15 15:45 (México) — Remedial y extraordinarios se publican solos (Supabase, Windows y APK)
+- **Pedido:** «¿Por qué no se publicaron solos?» (los Ext 1 y Ext 2 de 7A no le llegaban a los alumnos; Damián seguía con 0 en Ext 2 U3 aunque sacó 40/40).
+- **Por qué:** las calificaciones de etapa (Remedial, Ext 1–3) solo se publicaban con el botón «Publicar …» de Calificaciones; lo único automático era el 0 de «No presentó» al cerrar el horario.
+- **Ahora, en Supabase** (migración `etapas_se_publican_solas`): el disparador `trg_etapa_al_guardar_resultado` publica la calificación en `calificaciones_etapa` en cuanto se guarda el resultado del examen (aciertos/total × 10, un decimal; se publica con tope 8). Las etapas anteriores que se saltó, si tenían examen en línea con preguntas, quedan en 0 (no presentó). No publica si el alumno ya había aprobado la unidad o una etapa anterior (`_aprobo_antes_de_etapa`), si es una versión que no le tocaba, si el grupo ya se cerró, ni encima de lo que el profesor publicó después del examen o de una fila protegida. Se publicaron de una vez los exámenes ya presentados (Damián: Ext 2 U3 = 8, Ext 2 U2 = 6.5).
+- **Cierre automático:** `cerrar_examenes_no_presentados` ya no pone «No presentó» en un examen **sin preguntas** (no se podía presentar; pasó hoy con el Ext 3 de Inglés VI U2/U3), ni a quien se le reactivó el examen después del cierre, ni al grupo de prueba.
+- **`publicar_etapas`:** una celda vacía ya no quita una calificación que salió de un examen en línea (protege también a equipos que aún no se actualizan).
+- **En la app (Windows y APK):** lo que escribes a mano en Remedial/Extraordinarios se publica solo a los 5 s (solo los alumnos cuya celda cambió; `programarEtapaAuto` / `publicarEtapaAuto`). El botón pasa a «Publicar toda la lista otra vez» y ya no manda celdas vacías (`armarPayloadEtapa` solo incluye celdas con calificación).
+- **Probado:** migración en transacción revertida con los datos reales (cambios esperados; alta y baja de un resultado de prueba; celda vacía no borra; el cierre ya no da 0 en exámenes sin preguntas) y la app con la copia real de 7A U3 Ext 2 (escribir 7.5 → se publica solo ese alumno; el botón manda solo celdas con valor). Sin errores.
+
 ### 2026-12-15 14:15 (México) — Los alumnos ya no se pierden: se agregan y se habilitan solos
 - **Pedido:** «Es que no quiero hacer yo la búsqueda, esas no tendrían ni siquiera que pasar».
 - **Qué cambió:** la revisión ya no solo avisa: agrega sola a la lista a los alumnos activos inscritos en tu grupo en Supabase y habilita el registro de quien tiene examen por presentar; Supabase también habilita el registro al asignar cualquier examen. Solo se avisa lo que necesita tu decisión (alumno inactivo con exámenes, alumno con examen que no es de ningún grupo tuyo). Quitar a un alumno de la lista se respeta.
