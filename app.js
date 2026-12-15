@@ -4829,6 +4829,14 @@
       btn.addEventListener("click", function(){
         var g = grupoActivo();
         confirmar("¿Quitar a este estudiante del grupo?", function(){
+          // PRISMAL MESH (15/dic/2026): se recuerda que lo quitaste tú, para que la revisión automática no lo vuelva a agregar
+          // aunque siga inscrito en este grupo en Supabase (se sincroniza con tus otros equipos dentro del grupo).
+          var quitado = g.estudiantes.find(function(e){ return e.id === btn.getAttribute("data-del-estudiante"); });
+          if(quitado){
+            if(!Array.isArray(g.alumnosQuitados)) g.alumnosQuitados = [];
+            var kq = tokensNombre(quitado.nombre).sort().join(" ");
+            if(kq && g.alumnosQuitados.indexOf(kq) < 0) g.alumnosQuitados.push(kq);
+          }
           g.estudiantes = g.estudiantes.filter(function(e){ return e.id !== btn.getAttribute("data-del-estudiante"); });
           pasarIndex = null;
           saveState(); render();
@@ -5525,6 +5533,7 @@
     if(!g || !nombre) return false;
     if(g.estudiantes.some(function(e){ return mismoAlumno(e.nombre, nombre); })){ showToast(nombre + " ya está en la lista de " + g.nombre + "."); return false; }
     g.estudiantes.push({id: uid(), nombre: String(nombre).trim().toUpperCase()});
+    if(Array.isArray(g.alumnosQuitados)){ var kn = tokensNombre(nombre).sort().join(" "); g.alumnosQuitados = g.alumnosQuitados.filter(function(x){ return x !== kn; }); }
     if(typeof matPorGrupo !== "undefined" && matPorGrupo[g.id]) delete matPorGrupo[g.id];   // que vuelva a consultar matrículas
     saveState();
     showToast(nombre + " se agregó a la lista de " + g.nombre + ".");
@@ -5558,7 +5567,7 @@
     return {id: g.id, nombre: g.grupoBase || g.nombre, materia: g.materia || "", ignorados: g.revisionIgnorados || [],
             alumnos: g.estudiantes.map(function(e){ return {id: String(e.id), nombre: e.nombre}; })};
   }
-  async function revisarAlumnos(){
+  async function revisarAlumnos(vuelta){
     var api = window.FullStatusSupabase;
     if(!api || !api.rpc || !navigator.onLine || !state.grupos.length || revAl.estado === "cargando") return;
     revAl.estado = "cargando";
@@ -5567,7 +5576,55 @@
       if(r && r.sinSesion){ revAl.estado = "sinSesion"; revAl.datos = null; }
       else { revAl.estado = "ok"; revAl.datos = r; revAl.ts = Date.now(); }
     }catch(e){ revAl.estado = "error"; revAl.msg = (e && e.message) || String(e); }
+    // PRISMAL MESH (15/dic/2026): lo que tiene una sola respuesta correcta se corrige solo, sin preguntar.
+    if(revAl.estado === "ok" && !vuelta && !cicloLimpiando){
+      var corrigio = await corregirSolo(revAl.datos);
+      if(corrigio){ revAl.estado = "idle"; return revisarAlumnos(true); }
+    }
     pintarRevision();
+  }
+  // Correcciones automáticas (15/dic/2026, pedido del profesor: «no quiero hacer yo la búsqueda; esas no tendrían ni
+  // siquiera que pasar»):
+  //  1) Alumno ACTIVO inscrito en tu grupo en Supabase que no está en tu lista → se agrega a la lista (salvo que tú lo hayas
+  //     quitado de ese grupo: alumnosQuitados). Su id es «sb-<matrícula>», igual en todos los equipos, para que si Windows y
+  //     el celular lo agregan a la vez la sincronización no lo duplique.
+  //  2) Alumno con examen por presentar sin contraseña ni registro → se le habilita el registro (además lo hace Supabase al
+  //     asignarle un examen).
+  // Lo que necesita tu decisión (alumno inactivo con exámenes, alumno con examen que no es de ningún grupo tuyo) se sigue
+  // avisando arriba.
+  async function corregirSolo(d){
+    if(!d) return false;
+    var agregados = [], mats = [];
+    (d.grupos || []).forEach(function(r){
+      var g = state.grupos.find(function(x){ return x.id === r.id; });
+      if(!g) return;
+      var quitados = g.alumnosQuitados || [];
+      (r.fuera_de_lista || []).forEach(function(a){
+        if(!a.activo) return;
+        var k = tokensNombre(a.nombre).sort().join(" ");
+        if(!k || quitados.indexOf(k) >= 0) return;
+        if(g.estudiantes.some(function(e){ return mismoAlumno(e.nombre, a.nombre) || e.id === "sb-" + a.matricula; })) return;
+        g.estudiantes.push({id: "sb-" + a.matricula, nombre: String(a.nombre).trim().toUpperCase()});
+        if(typeof matPorGrupo !== "undefined" && matPorGrupo[g.id]) delete matPorGrupo[g.id];
+        agregados.push(a.nombre + " (" + g.nombre + ")");
+      });
+      (r.sin_registro || []).forEach(function(a){ if(a.cuenta === "sin_registro" && mats.indexOf(String(a.matricula)) < 0) mats.push(String(a.matricula)); });
+    });
+    var avisos = [];
+    if(agregados.length){
+      saveState();
+      avisos.push("Se agregó a tu lista (estaba inscrito en Supabase): " + agregados.join(", ") + ".");
+      if(typeof render === "function" && !hayCampoEnUso()) render();
+    }
+    if(mats.length){
+      try{
+        var api = window.FullStatusSupabase;
+        var res = await api.rpc("habilitar_registro", {p_matriculas: mats, p_habilitar: true});
+        if(res && res.actualizados) avisos.push("Se habilitó el registro de " + res.actualizados + " alumno(s) con examen por presentar.");
+      }catch(e){ /* se reintenta en la siguiente revisión */ }
+    }
+    if(avisos.length) showToast(avisos.join(" "));
+    return agregados.length > 0 || mats.length > 0;
   }
   // Pendientes que piden hacer algo (los que cuentan en el aviso del encabezado).
   function pendientesRevision(){
@@ -5576,7 +5633,11 @@
     (d.grupos || []).forEach(function(r){
       var g = state.grupos.find(function(x){ return x.id === r.id; });
       if(!g) return;
-      (r.fuera_de_lista || []).forEach(function(a){ lista.push({tipo: "fuera", g: g, a: a}); });
+      var quitados = g.alumnosQuitados || [];
+      (r.fuera_de_lista || []).forEach(function(a){
+        if(quitados.indexOf(tokensNombre(a.nombre).sort().join(" ")) >= 0) return;   // lo quitaste tú de este grupo
+        lista.push({tipo: "fuera", g: g, a: a});
+      });
       (r.sin_registro || []).forEach(function(a){ lista.push({tipo: "registro", g: g, a: a}); });
     });
     var vistos = {};

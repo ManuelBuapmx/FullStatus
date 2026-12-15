@@ -160,6 +160,7 @@ Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombr
 Desde el 15/dic/2026, para que no vuelva a pasar «no encuentro a un alumno» (Amador Luna Damián tenía cuenta, exámenes y calificaciones en Supabase pero no estaba en la lista de 7A, así que no salía en Pasar lista, Historial, Calificaciones ni Cuentas). Sección «BUSCAR ALUMNO Y REVISIÓN DE ALUMNOS» de `app.js`.
 
 - **Buscar alumno** (botón del encabezado, o Ctrl+K): por nombre en cualquier orden, sin acentos y con palabras incompletas («luna dami»), o por matrícula. Busca en tus listas y en Supabase (RPC `buscar_alumno`) y dice en qué lista está (con enlace al grupo), el estado de su cuenta y sus exámenes (resultado o si aún no abre / está cerrado / sin asignar). Si no está en ninguna lista: «Agregar a 7A» (su grupo) o a otro grupo; si no puede entrar a la app: «Habilitar registro».
+- **Se corrige solo (15/dic/2026, «no quiero hacer yo la búsqueda; esas no tendrían ni siquiera que pasar»):** después de cada revisión, `corregirSolo` agrega a tu lista a todo alumno **activo** inscrito en ese grupo en Supabase que no esté (id `sb-<matrícula>`, igual en todos los equipos para que la sincronización no lo duplique) y habilita el registro de quien tiene un examen por presentar y no puede entrar. Si tú quitas a un alumno de la lista («Quitar»), se guarda en `grupo.alumnosQuitados` y ya no se vuelve a agregar. En Supabase, el disparador `trg_registro_al_asignar` habilita el registro en el momento en que a un alumno sin contraseña se le asigna un examen (migración `registro_automatico_al_asignar_examen`).
 - **Revisión automática** (RPC `revision_alumnos`, 6 s después de abrir, cada 10 min, al iniciar sesión y cuando llegan cambios de otro equipo): compara todas tus listas con Supabase. Lo que pide hacer algo aparece en el encabezado («⚠ N alumnos por revisar», abre el panel) y en Grupos, en la tarjeta «Revisa a estos alumnos de …» del grupo activo:
   - alumno de tu grupo en Supabase (activo o con exámenes) que **no está en tu lista** → «Agregar a …» o «No es de este grupo» (se guarda en `grupo.revisionIgnorados` y se sincroniza con los otros equipos);
   - alumno con **examen por presentar de tus materias que no está en ninguna de tus listas** → «Agregar a …» si tienes su grupo;
@@ -211,6 +212,11 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-15 14:15 (México) — Los alumnos ya no se pierden: se agregan y se habilitan solos
+- **Pedido:** «Es que no quiero hacer yo la búsqueda, esas no tendrían ni siquiera que pasar».
+- **Qué cambió:** la revisión ya no solo avisa: agrega sola a la lista a los alumnos activos inscritos en tu grupo en Supabase y habilita el registro de quien tiene examen por presentar; Supabase también habilita el registro al asignar cualquier examen. Solo se avisa lo que necesita tu decisión (alumno inactivo con exámenes, alumno con examen que no es de ningún grupo tuyo). Quitar a un alumno de la lista se respeta.
+- **Probado** con la lista real de 7A sin Damián: sin tocar nada, a los 7 s Damián ya estaba en la lista y se habilitó el registro del alumno con examen pendiente; al quitar a un alumno a mano, la siguiente revisión no lo regresó.
 
 ### 2026-12-15 14:00 (México) — Buscar alumno y revisión automática de alumnos (Windows y APK)
 - **Pedido:** «Prevé ese tipo de problemas, ya que no quiero que vuelva a pasar que no encuentro a un alumno».
