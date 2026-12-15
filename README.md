@@ -199,6 +199,10 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-15 10:10 (México) — Exámenes de 50 minutos (Supabase)
+- Cambio global: `duracion_examen()` regresa **50 minutos** (antes 60; migración `duracion_examen_50_minutos`). De ahí lo toman el límite de cada intento, el cierre automático, «En vivo» y la app del alumno (que pide al servidor el tiempo restante). El margen de red sigue igual (120 s tras el tiempo, 30 s tras el cierre del horario). Donde este README dice «60 minutos» del examen, ahora son 50.
+- **«No presentó» automático (15/dic/2026):** ya no vuelve a marcar a un alumno al que se le borró el resultado después de que cerró el horario; solo cuando cierre un horario nuevo posterior al borrado (migración `no_presento_respeta_resultado_borrado`). Caso: Amador Luna Damián, Inglés VI U3 Extraordinario 2.
+
 ### 2026-12-14 23:30 (México) — Encabezado único y pestañas con lo diario primero (Windows y APK)
 - **Pedido:** «Vuélvete experto en experiencia de usuario… mejora la vista de FullStatus de Windows, ya tiene demasiadas funciones que podrían ser simplificadas». Se revisaron las 6 pestañas y se propusieron 4 cambios; el profesor eligió **encabezado único** y **lo diario primero** (lo demás —juntar Resultados con Exámenes, pestañas más limpias, textos cortos en Windows— queda sin aplicar).
 - **Qué cambió:** un solo selector de grupo arriba (antes había 4, uno por pestaña); escuela debajo del logo; estado del Excel, del celular y de «☁ Alumnos» como botones en el encabezado; sin los 3 botones «Guardar en Google Drive», sin la tarjeta de sincronización y sin el botón flotante; pestañas en orden Pasar lista · Historial · Calificaciones · Resultados · Exámenes · Grupos. Ninguna función se quitó. Ver «Encabezado único».
