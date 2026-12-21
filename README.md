@@ -151,7 +151,7 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 3. **Este equipo** se limpia (todas sus escuelas): grupos, asistencias, justificantes, calificaciones y la copia local del Excel (si no, `restaurarCacheLocal` volvería a crear los grupos viejos al abrir). El Excel de Drive **no se toca**. Opcional: el enlace del Excel del ciclo nuevo.
 4. **Después:** «Cambiar Excel» (en «Grupos institucionales») con el Excel del ciclo nuevo → «Cargar archivo institucional desde Drive» → pasar lista como siempre. Cada alumno vuelve a quedar **activo solo** en cuanto se publican asistencias o calificaciones de un grupo nuevo donde aparece (o al asignarle un examen); esa primera vez también toma su grupo nuevo.
 5. **Otros equipos** (Windows / APK): al abrir consultan `ultimo_ciclo_cerrado` (pública) y, si todavía tienen grupos creados antes del cierre, muestran «Guardar copia y limpiar este equipo» (`respaldar_equipo` + limpieza de esos grupos; los creados después del cierre se quedan). Mientras tanto Supabase ya no acepta sus publicaciones: `publicar_asistencias`, `publicar_calificaciones` y `publicar_etapas` ignoran los grupos de `historico.grupos_cerrados`, y `publicar_asistencias` ignora las marcas anteriores a `ciclo_desde`.
-6. **Ciclos anteriores:** lista de ciclos cerrados (`ciclos_cerrados`) y «Guardar copia en Drive» (`descargar_ciclo` → JSON en la carpeta del Excel de la escuela). En el APK la autorización de Google puede no abrir; desde Windows sí.
+6. **Ciclos anteriores:** lista de ciclos cerrados (`ciclos_cerrados`), **«Ver calificaciones»** (solo lectura, solo con sesión de administrador: RPC `ciclo_consultar`; por grupo, cada alumno con la calificación de cada unidad —la oficial si la hubo—, sus etapas, faltas, asistencia del ciclo, exámenes en línea y si estaba de baja; buscador por nombre o matrícula; FullStatus Student no puede consultarlo) y «Guardar copia en Drive» (`descargar_ciclo` → JSON en la carpeta del Excel de la escuela). En el APK la autorización de Google puede no abrir; desde Windows sí.
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
@@ -212,6 +212,12 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-21 01:10 (México) — Ver ciclos cerrados, solo en el Admin (Supabase, Windows y APK)
+- **Pedido:** «¿Y qué pasa si ocupo acceso para revisar algo después de cerrar?» → «Que solo se puedan revisar en el admin».
+- **Supabase** (migración `ciclo_consultar_solo_admin`): `ciclo_consultar(p_ciclo_id, p_grupo, p_materia)`, solo lectura y solo administrador (`admins`). Sin grupo devuelve los grupos del ciclo; con grupo, cada alumno con sus unidades (oficial o calculada, mínimo, faltas), etapas (las publicadas o, si no hay, las oficiales), estado (aprobada / regularizada / reprobada), asistencia del ciclo (P, R, A, justificadas), exámenes en línea y si estaba de baja. Lee el esquema `historico`, que la API no expone; FullStatus Student no la puede usar.
+- **App:** Grupos → Ciclo escolar → «Ciclos anteriores» → **«Ver calificaciones»** abre una ventana de solo lectura: grupo, resumen (aprobados, reprobados, bajas), buscador y una tarjeta por alumno (`abrirCicloVista`, `pintarCicloVista`; estilos `.cv-*`).
+- **Probado:** la función en una transacción revertida con una copia del ciclo actual (sin sesión de administrador responde «No autorizado»; 7 grupos; 7A con sus 31 alumnos, etapas y exámenes) y la ventana en Windows (1366 px) y en el APK (390 px), con buscador; sin errores.
 
 ### 2026-12-21 01:00 (México) — Cierre del cuatrimestre: todos aprobados (solo datos)
 - A pedido del profesor («Todos aprobaron… con eso damos por concluido el cuatrimestre») se publicaron 25 calificaciones de etapa con la mínima aprobatoria en la etapa siguiente a lo que ya tenía cada alumno, en `calificaciones_etapa` y como captura a mano en `admin_sync`:

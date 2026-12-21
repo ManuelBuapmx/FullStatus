@@ -609,3 +609,15 @@ html.vista-celular #pillBuscar span{display:inline;}
 .viv-cuenta{font-size:.74rem;font-weight:600;margin-top:2px;}
 .viv-cuenta-sin_registro, .viv-cuenta-bloqueada, .viv-cuenta-no_existe{color:var(--falta);}
 .viv-cuenta-puede_registrarse{color:#b45309;}
+
+/* PRISMAL MESH (21/dic/2026): VER UN CICLO CERRADO (solo lectura). */
+.cv-unidades{display:flex;flex-direction:column;gap:2px;font-size:.9rem;}
+.cv-u small{color:var(--ink-soft);}
+.cv-u.cv-reprobada{color:var(--falta);}
+.cv-reg{color:#b45309 !important;}
+.cv-rep{color:var(--falta) !important;font-weight:600;}
+.cv-badge{display:inline-block;font-size:.74rem;font-weight:700;padding:1px 8px;border-radius:10px;margin-left:4px;}
+.cv-ok{background:#dcfce7;color:#15803d;}
+.cv-mal{background:#fee2e2;color:#b91c1c;}
+.cv-baja{background:#e5e7eb;color:#374151;}
+.cv-ex summary{cursor:pointer;font-size:.86rem;color:var(--ink-soft);}

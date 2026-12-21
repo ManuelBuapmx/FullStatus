@@ -4307,6 +4307,95 @@
     cicloUI.listaCargando = false;
     render();
   }
+  // PRISMAL MESH (21/dic/2026): VER UN CICLO CERRADO. «Que solo se puedan revisar en el admin»: solo lectura, con la sesión
+  // de administrador (RPC ciclo_consultar; FullStatus Student no puede llamarla). Por grupo: calificación de cada unidad
+  // (oficial o calculada), etapas, faltas, asistencias del ciclo y exámenes en línea de cada alumno.
+  var cicloVista = null;
+  function fmtCv(n){ var x = Number(n); return isFinite(x) ? String(Math.round(x * 100) / 100) : "—"; }
+  function nombreEtapaCv(t){ t = String(t || ""); return t ? t.charAt(0).toUpperCase() + t.slice(1) : ""; }
+  function rpcCiclo(args){
+    var api = window.FullStatusSupabase;
+    if(!api || !api.rpc) return Promise.reject(new Error("Falta cargar supabase-asistencias.js."));
+    if(!navigator.onLine) return Promise.reject(new Error("Sin conexión: el historial se consulta en línea."));
+    return api.rpc("ciclo_consultar", args).then(function(d){
+      if(d && d.sinSesion) throw new Error("Inicia sesión en «☁ Alumnos» (administrador) para ver el ciclo.");
+      return d;
+    });
+  }
+  function abrirCicloVista(id, nombre){
+    var v = cicloVista = {id: id, nombre: nombre, grupos: null, sel: "", datos: null, cargando: true, error: "", filtro: ""};
+    abrirModal("modalCiclo", "Ciclo " + nombre + " (solo lectura)");
+    pintarCicloVista();
+    rpcCiclo({p_ciclo_id: id}).then(function(d){ v.grupos = (d && d.grupos) || []; })
+      .catch(function(e){ v.error = e.message || String(e); })
+      .then(function(){ if(cicloVista === v){ v.cargando = false; pintarCicloVista(); } });
+  }
+  function cargarGrupoCiclo(sel){
+    var v = cicloVista;
+    if(!v) return;
+    v.sel = sel; v.datos = null; v.error = ""; v.filtro = "";
+    var g = sel === "" ? null : v.grupos[Number(sel)];
+    if(!g){ pintarCicloVista(); return; }
+    v.cargando = true; pintarCicloVista();
+    rpcCiclo({p_ciclo_id: v.id, p_grupo: g.grupo, p_materia: g.materia}).then(function(d){ if(cicloVista === v && v.sel === sel) v.datos = d; })
+      .catch(function(e){ if(cicloVista === v) v.error = e.message || String(e); })
+      .then(function(){ if(cicloVista === v && v.sel === sel){ v.cargando = false; pintarCicloVista(); } });
+  }
+  function htmlAlumnoCiclo(a){
+    var est = a.baja ? '<span class="cv-badge cv-baja">Baja</span>'
+      : a.estado === "aprobado" ? '<span class="cv-badge cv-ok">Aprobado</span>' : '<span class="cv-badge cv-mal">Reprobado</span>';
+    var h = '<div class="rev-item cv-alumno"><div><b>' + esc(a.nombre) + '</b> <small>' + esc(a.matricula) + '</small> ' + est + '</div><div class="cv-unidades">';
+    (a.unidades || []).forEach(function(u){
+      var et = (u.etapas || []).length ? u.etapas : (u.etapas_oficiales || []);
+      var etapas = et.map(function(e){ return esc(nombreEtapaCv(e.etapa)) + ': ' + fmtCv(e.calificacion); }).join(' → ');
+      var marca = u.estado === "aprobada" ? "" : u.estado === "regularizada" ? ' <small class="cv-reg">(regularizada)</small>' : ' <small class="cv-rep">(reprobada)</small>';
+      h += '<span class="cv-u cv-' + esc(u.estado) + '">U' + esc(String(u.unidad)) + ': <b>' + fmtCv(u.total) + '</b>' + (u.oficial != null ? ' <small>oficial</small>' : '') +
+           (etapas ? ' → ' + etapas : '') + marca + (u.faltas != null ? ' <small>· ' + u.faltas + ' falta(s)' + (u.max_faltas != null ? ' de ' + u.max_faltas + ' permitidas' : '') + '</small>' : '') + '</span>';
+    });
+    if(!(a.unidades || []).length) h += '<small>Sin calificaciones publicadas.</small>';
+    h += '</div>';
+    var s = a.asistencias;
+    if(s) h += '<small>Asistencia del ciclo: ' + s.P + ' asistencia(s), ' + s.R + ' retardo(s), ' + s.A + ' falta(s)' + (s.J ? ', ' + s.J + ' justificada(s)' : '') + '</small>';
+    if((a.examenes || []).length){
+      h += '<details class="cv-ex"><summary>' + a.examenes.length + ' examen(es) en línea</summary><ul class="busca-ex">' + a.examenes.map(function(e){
+        var mot = e.motivo === "no_presento" ? ' (no presentó)' : e.motivo === "anulado" ? ' (anulado)' : e.motivo === "agotado" ? ' (se acabó el tiempo)' : '';
+        return '<li>' + esc(e.examen) + ': ' + e.correctas + '/' + e.total + mot + ' · ' + esc(fechaHoraCorta(e.fecha)) + '</li>';
+      }).join('') + '</ul></details>';
+    }
+    return h + '</div>';
+  }
+  function htmlListaAlumnosCiclo(){
+    var v = cicloVista, al = (v && v.datos && v.datos.alumnos) || [];
+    var f = claveIdentidad(v.filtro || "");
+    var vis = f ? al.filter(function(a){ return claveIdentidad(a.nombre + " " + a.matricula).indexOf(f) >= 0; }) : al;
+    if(!vis.length) return '<p class="empty" style="padding:6px 0;">' + (al.length ? 'Ningún alumno coincide.' : 'Este grupo no tiene alumnos en el historial.') + '</p>';
+    return vis.map(htmlAlumnoCiclo).join("");
+  }
+  function pintarCicloVista(){
+    var v = cicloVista, fondo = document.getElementById("modalCiclo");
+    if(!v || !fondo) return;
+    var cuerpo = fondo.querySelector(".modal-cuerpo"), h = "";
+    if(v.error) h += '<p class="exa-aviso error">' + esc(v.error) + '</p>';
+    if(v.grupos === null){ cuerpo.innerHTML = h + (v.cargando ? '<p class="helptext">Cargando el ciclo…</p>' : ''); return; }
+    if(!v.grupos.length){ cuerpo.innerHTML = h + '<p class="empty">Este ciclo no tiene grupos guardados.</p>'; return; }
+    h += '<label class="helptext" for="cvGrupo">Grupo</label><select id="cvGrupo" style="width:100%;margin:4px 0 10px;"><option value="">Elige un grupo…</option>' +
+         v.grupos.map(function(g, i){ return '<option value="' + i + '"' + (String(i) === v.sel ? ' selected' : '') + '>' + esc(g.grupo + ' · ' + g.materia + ' (' + g.alumnos + ' alumnos)') + '</option>'; }).join("") + '</select>';
+    if(v.sel !== "" && v.cargando) h += '<p class="helptext">Cargando el grupo…</p>';
+    if(v.datos){
+      var al = v.datos.alumnos || [];
+      var bajas = al.filter(function(a){ return a.baja; }).length;
+      var rep = al.filter(function(a){ return !a.baja && a.estado !== "aprobado"; }).length;
+      h += '<p class="helptext" style="margin-top:0;">' + (al.length - bajas - rep) + ' aprobado(s) · ' + rep + ' reprobado(s)' + (bajas ? ' · ' + bajas + ' baja(s)' : '') +
+           '. Calificación de cada unidad (la oficial si la hubo) y, si la reprobó, sus etapas. Solo lectura.</p>';
+      h += '<input type="search" id="cvFiltro" placeholder="Buscar alumno o matrícula" value="' + esc(v.filtro) + '">';
+      h += '<div id="cvLista">' + htmlListaAlumnosCiclo() + '</div>';
+    }
+    cuerpo.innerHTML = h;
+    var sel = cuerpo.querySelector("#cvGrupo");
+    if(sel) sel.addEventListener("change", function(){ cargarGrupoCiclo(sel.value); });
+    var fi = cuerpo.querySelector("#cvFiltro");
+    if(fi) fi.addEventListener("input", function(){ v.filtro = fi.value; var l = document.getElementById("cvLista"); if(l) l.innerHTML = htmlListaAlumnosCiclo(); });
+  }
   // Copia del ciclo en Drive: un JSON con todo lo guardado (descargar_ciclo), junto al Excel de la escuela si se puede.
   async function guardarCicloEnDrive(id, nombre){
     var api = window.FullStatusSupabase;
@@ -4448,6 +4537,7 @@
       h += '<div class="ciclo-item"><b>' + esc(x.nombre) + '</b> <span class="helptext">cerrado el ' + esc(fechaHoraCorta(x.cerrado_en)) + '</span>';
       h += '<div class="helptext" style="margin-top:2px;">' + num(a.asistencias) + ' asistencias · ' + num(a.calificaciones_unidad) + ' calificaciones · ' + num(a.resultados) +
            ' resultados de examen · ' + num(a.alumnos) + ' alumnos · copia de ' + num(x.equipos) + ' equipo(s)</div>';
+      h += '<div class="row" style="margin-top:6px;"><button class="btn" data-ciclo-ver="' + esc(String(x.id)) + '" data-ciclo-nombre="' + esc(x.nombre) + '">Ver calificaciones</button></div>';
       h += htmlBotonDrive(x.id, x.nombre) + '</div>';
     });
     return h + '</div>';
@@ -4543,6 +4633,9 @@
     });
     document.querySelectorAll("[data-ciclo-drive]").forEach(function(b){
       b.addEventListener("click", function(){ guardarCicloEnDrive(Number(b.getAttribute("data-ciclo-drive")), b.getAttribute("data-ciclo-nombre") || ""); });
+    });
+    document.querySelectorAll("[data-ciclo-ver]").forEach(function(b){
+      b.addEventListener("click", function(){ abrirCicloVista(Number(b.getAttribute("data-ciclo-ver")), b.getAttribute("data-ciclo-nombre") || ""); });
     });
   }
 
