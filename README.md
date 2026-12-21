@@ -213,6 +213,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-21 00:55 (México) — Cierre de extraordinarios de Inglés VI (solo datos)
+- A pedido del profesor: se dieron de baja (`alumnos.activo = false`) Galindo Barrales Josué, García Hernández Pedro Ignacio y Sánchez Norato José Ángel (7A), los 3 que quedaban para el Ext 3; ya no entran a Student ni se les marca «No presentó».
+- Ext 2 de la U2 aprobado con **7**: Amador Luna Damián (7A, el examen en línea daba 6.5) y Pérez Ramos Iván Oswaldo (7B), en `calificaciones_etapa` y en la sincronización (`admin_sync`, como captura a mano para que el examen en línea no la reemplace). A Damián se le quitó la asignación del Ext 3 de la U2.
+- Con eso 7A queda sin reprobados.
+
 ### 2026-12-21 00:45 (México) — Al quitar una unidad ya no se pierden sus calificaciones (Windows y APK)
 - **Pedido:** «¿Cuántos reprobados tengo?» → en 7B salían los 31 reprobados en la U2. «Pero cómo, si ya todos tienen calificación».
 - **Causa:** el 26/nov se quitó la «Unidad 2» de 7B y se crearon de nuevo la U2 (15 oct – 11 nov) y la U3 (12 nov – 2 dic). «Quitar unidad» deja las calificaciones guardadas con el id de la unidad quitada, así que la U2 nueva salía vacía y el 12/dic se publicó solo con asistencias (promedio 0.95).
