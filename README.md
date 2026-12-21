@@ -213,6 +213,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-21 00:45 (México) — Al quitar una unidad ya no se pierden sus calificaciones (Windows y APK)
+- **Pedido:** «¿Cuántos reprobados tengo?» → en 7B salían los 31 reprobados en la U2. «Pero cómo, si ya todos tienen calificación».
+- **Causa:** el 26/nov se quitó la «Unidad 2» de 7B y se crearon de nuevo la U2 (15 oct – 11 nov) y la U3 (12 nov – 2 dic). «Quitar unidad» deja las calificaciones guardadas con el id de la unidad quitada, así que la U2 nueva salía vacía y el 12/dic se publicó solo con asistencias (promedio 0.95).
+- **Reparación de datos (21/dic):** las calificaciones de los 31 alumnos (trabajos, examen y participación) se copiaron de la U2 quitada a la U2 actual en `admin_sync` (versión nueva, llega sola a Windows y al celular; la copia vieja no se borró) y en `calificaciones_unidad` de Supabase (asistencias sin cambio). La U2 de 7B queda con promedio 8.81; solo Pérez Ramos Iván Oswaldo queda abajo de 7.
+- **Para que no vuelva a pasar:** «Quitar» marca las calificaciones de la unidad con su nombre (`_quitada`) y el aviso lo dice; al crear otra unidad con el mismo nombre (y sin calificaciones todavía), `recuperarCalifQuitada` le pasa las calificaciones y etapas, y lo avisa.
+- **Probado** con la copia real de 7A: quitar la U2 (31 alumnos con calificación) y volver a crearla con las mismas fechas → la U2 nueva trae las 31 calificaciones y las etapas Remedial y Ext 2; Calificaciones las muestra; sin errores.
+
 ### 2026-12-15 15:45 (México) — Remedial y extraordinarios se publican solos (Supabase, Windows y APK)
 - **Pedido:** «¿Por qué no se publicaron solos?» (los Ext 1 y Ext 2 de 7A no le llegaban a los alumnos; Damián seguía con 0 en Ext 2 U3 aunque sacó 40/40).
 - **Por qué:** las calificaciones de etapa (Remedial, Ext 1–3) solo se publicaban con el botón «Publicar …» de Calificaciones; lo único automático era el 0 de «No presentó» al cerrar el horario.

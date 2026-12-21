@@ -2948,6 +2948,33 @@
     delete b.maxTrab;
     return b;
   }
+  // PRISMAL MESH (21/dic/2026): al quitar una unidad sus calificaciones se quedaban guardadas sin unidad y la unidad nueva con
+  // el mismo nombre salía vacía (7B: el 26/nov se quitó la «Unidad 2» para partirla en U2 y U3, y el 12/dic se publicó la
+  // U2 sin trabajos, examen ni participación). Ahora «Quitar» marca las calificaciones con el nombre de la unidad y, al crear
+  // otra unidad con ese nombre (sin calificaciones todavía), se le pasan solas.
+  function recuperarCalifQuitada(g, u){
+    var cd = califDatos[g.id];
+    if(!cd || !u) return false;
+    var destino = cd[u.id];
+    if(destino && destino.alumnos && Object.keys(destino.alumnos).length) return false;
+    var vivas = {};
+    (g.unidades || []).forEach(function(x){ vivas[x.id] = true; });
+    var clave = claveIdentidad(u.nombre), mejor = null;
+    Object.keys(cd).forEach(function(k){
+      var b = cd[k];
+      if(k.charAt(0) === "_" || vivas[k] || !b || typeof b !== "object" || !b._quitada) return;
+      if(!b.alumnos || !Object.keys(b.alumnos).length || claveIdentidad(b._quitada.nombre) !== clave) return;
+      if(!mejor || String(b._quitada.en) > String(cd[mejor]._quitada.en)) mejor = k;
+    });
+    if(!mejor) return false;
+    var mov = cd[mejor];
+    delete mov._quitada;
+    if(destino) Object.keys(destino).forEach(function(k){ if(!(k in mov)) mov[k] = destino[k]; });   // etapas que ya tuviera la nueva
+    cd[u.id] = mov;
+    delete cd[mejor];
+    guardarCalificaciones();
+    return true;
+  }
   function configColumna(datos, campo){
     var c = datos.cols[campo] || {};
     return {modo: c.modo || (campo === "examen" ? "calificacion" : "escala"), max: c.max == null ? "" : c.max};
@@ -5097,16 +5124,22 @@
       var empalmada = unidadesDelGrupo(g).find(function(u){ return desde <= u.hasta && hasta >= u.desde; });
       if(empalmada){ showToast("Se empalma con "+empalmada.nombre+" ("+displayFecha(empalmada.desde)+" - "+displayFecha(empalmada.hasta)+")."); return; }
       if(!Array.isArray(g.unidades)) g.unidades = [];
-      g.unidades.push({id: uid(), nombre: nombre, desde: desde, hasta: hasta});
+      var nuevaU = {id: uid(), nombre: nombre, desde: desde, hasta: hasta};
+      g.unidades.push(nuevaU);
+      var recuperada = recuperarCalifQuitada(g, nuevaU);
       saveState(false); // las unidades no afectan al Excel
       render();
-      showToast("Unidad agregada.");
+      showToast(recuperada ? "Unidad agregada con las calificaciones de la «" + nombre + "» que quitaste." : "Unidad agregada.");
     });
     document.querySelectorAll("[data-quitar-unidad]").forEach(function(btn){
       btn.addEventListener("click", function(){
         var g = grupoActivo();
         var id = btn.getAttribute("data-quitar-unidad");
-        confirmar("¿Quitar esta unidad? Las fechas registradas no se borran.", function(){
+        var u0 = (g.unidades || []).find(function(u){ return u.id === id; });
+        var b0 = califDatos[g.id] && califDatos[g.id][id];
+        var conCalif = !!(u0 && b0 && b0.alumnos && Object.keys(b0.alumnos).length);
+        confirmar("¿Quitar esta unidad? Las fechas registradas no se borran." + (conCalif ? " Sus calificaciones se guardan: si vuelves a crear una unidad llamada «" + u0.nombre + "», pasan solas a la nueva." : ""), function(){
+          if(conCalif){ b0._quitada = {nombre: u0.nombre, desde: u0.desde, hasta: u0.hasta, en: new Date().toISOString()}; guardarCalificaciones(); }
           g.unidades = (g.unidades || []).filter(function(u){ return u.id !== id; });
           if(histUnidad === id) histUnidad = "";
           saveState(false);
