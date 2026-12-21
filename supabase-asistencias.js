@@ -560,6 +560,20 @@
       if (!resp.ok) throw new Error(datos.message || 'Error en ' + nombre + ' (' + resp.status + ')');
       return datos;
     },
+    // PRISMAL MESH (21/dic/2026): llama una función Edge de Supabase (p. ej. «ia-lista») con la sesión de admin.
+    // Devuelve { sinSesion: true } si no hay sesión; lanza un error con el mensaje en español que mande la función.
+    funcion: async function (nombre, cuerpo) {
+      const token = await obtenerToken();
+      if (!token) return { sinSesion: true };
+      const resp = await fetch(SUPABASE_URL + '/functions/v1/' + nombre, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo || {})
+      });
+      const datos = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) { const e = new Error(datos.mensaje || datos.message || ('Error en ' + nombre + ' (' + resp.status + ')')); e.codigo = datos.error || ''; throw e; }
+      return datos;
+    },
     // Llamada REST a una tabla (la usa supabase-examenes.js): ruta SIN "/rest/v1/", por ejemplo
     // 'preguntas?select=id'. opciones = { method, headers, body } (el body se manda como JSON).
     // Devuelve { sinSesion: true } si no hay sesión; lanza error si Supabase la rechaza. La

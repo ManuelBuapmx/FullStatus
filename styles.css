@@ -643,3 +643,18 @@ html.vista-celular #pillBuscar span{display:inline;}
 .sello-est-acc{margin-left:auto;display:flex;gap:6px;}
 html.vista-celular .sello-nom{flex-basis:100%;}
 html.vista-celular .sello-ctrl{width:100%;justify-content:flex-end;}
+
+/* PRISMAL MESH (21/dic/2026): IMPORTAR LISTA CON IA. */
+.ia-avisos{margin-top:8px;padding:10px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:.92rem;}
+.ia-filas{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin:10px 0;}
+.ia-fila{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);}
+.ia-fila:last-child{border-bottom:none;}
+.ia-num{width:24px;text-align:right;color:var(--ink-soft);font-size:.85rem;flex:0 0 auto;}
+.ia-fila .ia-nom{flex:1 1 auto;min-width:0;}
+.ia-fila .ia-mat{flex:0 0 130px;width:130px;}
+.ia-fila input[type=text]{min-height:38px;padding:6px 8px;}
+.ia-falta{border-color:var(--retardo) !important;background:#fff7ed;}
+.ia-check{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:.92rem;}
+html.vista-celular .ia-fila{flex-wrap:wrap;}
+html.vista-celular .ia-fila .ia-nom{flex-basis:calc(100% - 70px);}
+html.vista-celular .ia-fila .ia-mat{flex:1 1 100%;width:auto;margin-left:58px;}

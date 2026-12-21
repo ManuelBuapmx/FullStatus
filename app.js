@@ -751,6 +751,8 @@
 
     html += renderCuentasAlumnos(grupoActivo());
 
+    html += renderIaLista();
+
     html += '<div class="card">';
     html += "<h2>Crear un grupo manualmente</h2>";
     html += '<div class="row">';
@@ -1394,6 +1396,200 @@
     html += renderEditorFechas(g, todasFechas);
     html += renderJustificantes(g);
     return html;
+  }
+
+  // PRISMAL MESH (21/dic/2026): IA · IMPORTAR LISTAS. «Necesitas empezar a implementar IA…» → el profesor eligió «Importar
+  // listas». Sube la lista de la escuela (PDF, foto o Excel); la función Edge «ia-lista» se la pasa a Claude y regresa
+  // grupo, materia y alumnos (nombre y matrícula) con avisos. El profesor revisa y corrige aquí, y con un botón se crea el
+  // grupo (o se agregan al grupo activo) y se registran en Supabase (RPC importar_alumnos: alta, reactivar o cambiar de grupo
+  // a quien estaba inactivo; avisa de quien está activo en otro grupo). Solo con la sesión de administrador; la clave de la
+  // API vive en los secretos de Supabase.
+  var iaLista = null;   // {leyendo, archivo, error, codigo, res, grupo, materia, filas:[{nombre, matricula, incl}], registrar, guardando, resultado}
+  function claveOrdenNombre(t){ return tokensNombre(t).sort().join(" "); }
+  function leerArchivoComo(archivo, modo){
+    return new Promise(function(ok, mal){
+      var fr = new FileReader();
+      fr.onload = function(){ ok(fr.result); };
+      fr.onerror = function(){ mal(new Error("No se pudo leer el archivo.")); };
+      if(modo === "texto") fr.readAsText(archivo); else if(modo === "buffer") fr.readAsArrayBuffer(archivo); else fr.readAsDataURL(archivo);
+    });
+  }
+  // Fotos grandes: se reducen (lado mayor 2200 px, JPEG) para que suban rápido y cuesten menos.
+  function prepararImagen(dataUrl){
+    return new Promise(function(ok){
+      var img = new Image();
+      img.onload = function(){
+        var lado = Math.max(img.width, img.height), esc = lado > 2200 ? 2200 / lado : 1;
+        if(esc === 1 && dataUrl.length < 4500000){ ok(dataUrl); return; }
+        var c = document.createElement("canvas");
+        c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        ok(c.toDataURL("image/jpeg", 0.85));
+      };
+      img.onerror = function(){ ok(dataUrl); };
+      img.src = dataUrl;
+    });
+  }
+  async function cuerpoParaIA(archivo){
+    var nombre = archivo.name || "lista", ext = (nombre.split(".").pop() || "").toLowerCase(), tipo = archivo.type || "";
+    if(ext === "pdf" || tipo === "application/pdf"){
+      var d = await leerArchivoComo(archivo, "url");
+      return {tipo: "pdf", datos: String(d).split(",")[1] || "", nombre_archivo: nombre};
+    }
+    if(/^image\//.test(tipo) || /^(jpe?g|png|webp|gif)$/.test(ext)){
+      var u = await prepararImagen(String(await leerArchivoComo(archivo, "url")));
+      var mt = (u.match(/^data:([^;]+);/) || [])[1] || "image/jpeg";
+      return {tipo: "imagen", media_type: mt, datos: u.split(",")[1] || "", nombre_archivo: nombre};
+    }
+    if(ext === "xlsx"){
+      if(typeof ExcelJS === "undefined") throw new Error("No se pudo abrir el Excel en este equipo; guárdalo como PDF.");
+      var wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(await leerArchivoComo(archivo, "buffer"));
+      var lineas = [];
+      wb.eachSheet(function(hoja){
+        lineas.push("== Hoja: " + hoja.name);
+        hoja.eachRow({includeEmpty: false}, function(fila){
+          var celdas = [];
+          fila.eachCell({includeEmpty: true}, function(c){ var t = c.text != null ? c.text : (c.value == null ? "" : String(c.value)); celdas.push(String(t).replace(/[\t\n\r]+/g, " ").trim()); });
+          if(celdas.some(Boolean)) lineas.push(celdas.join("\t"));
+        });
+      });
+      return {tipo: "texto", texto: lineas.join("\n"), nombre_archivo: nombre};
+    }
+    if(ext === "csv" || ext === "txt" || /^text\//.test(tipo)){
+      return {tipo: "texto", texto: String(await leerArchivoComo(archivo, "texto")), nombre_archivo: nombre};
+    }
+    if(ext === "xls") throw new Error("Ese Excel es del formato viejo (.xls). Ábrelo y guárdalo como .xlsx o como PDF.");
+    throw new Error("Ese tipo de archivo no se puede leer. Usa PDF, foto (JPG o PNG) o Excel (.xlsx).");
+  }
+  async function leerListaConIA(archivo){
+    var api = window.FullStatusSupabase;
+    iaLista = {leyendo: true, archivo: archivo.name || "lista", error: "", codigo: "", res: null, filas: [], registrar: true};
+    render();
+    try {
+      if(!api || !api.funcion) throw new Error("Falta cargar supabase-asistencias.js.");
+      if(!navigator.onLine) throw new Error("Sin conexión: la IA necesita internet.");
+      var cuerpo = await cuerpoParaIA(archivo);
+      var r = await api.funcion("ia-lista", cuerpo);
+      if(r && r.sinSesion) throw new Error("Inicia sesión en «☁ Alumnos» (administrador) para usar la IA.");
+      iaLista.res = r;
+      iaLista.grupo = r.grupo || "";
+      iaLista.materia = r.materia || "";
+      iaLista.filas = (r.alumnos || []).map(function(a){ return {nombre: String(a.nombre || "").toUpperCase().trim(), matricula: String(a.matricula || "").replace(/\s+/g, ""), incl: true}; });
+    } catch(e){
+      iaLista.error = (e && e.message) || String(e);
+      iaLista.codigo = (e && e.codigo) || "";
+    }
+    iaLista.leyendo = false;
+    render();
+  }
+  function grupoPorNombre(nombre){
+    var k = claveIdentidad(nombre || "");
+    return k ? state.grupos.find(function(x){ return claveIdentidad(x.nombre) === k; }) : null;
+  }
+  async function aplicarListaIA(modo){
+    var L = iaLista; if(!L || !L.res || L.guardando) return;
+    var filas = L.filas.filter(function(f){ return f.incl && f.nombre.trim(); });
+    if(!filas.length){ showToast("No hay alumnos marcados."); return; }
+    var g, nuevos = 0, repetidos = 0;
+    if(modo === "crear"){
+      var nombre = String(L.grupo || "").replace(/[\[\]\*\?\/\\:]/g, "").trim().slice(0, 31);
+      if(!nombre){ showToast("Escribe el nombre del grupo."); return; }
+      if(grupoPorNombre(nombre)){ showToast("Ya tienes un grupo «" + nombre + "»: usa «Agregar a ese grupo»."); return; }
+      var otro = state.grupos.find(function(x){ return x.profesor; });
+      g = {id: uid(), nombre: nombre, estudiantes: [], materia: String(L.materia || "").trim(), profesor: otro ? otro.profesor : ""};
+      ponerUnidadesDelPrograma(g);
+      state.hojasPorEliminar = (state.hojasPorEliminar || []).filter(function(n){ return n.trim().toLowerCase() !== nombre.toLowerCase(); });
+      state.grupos.push(g);
+    } else {
+      g = modo === "existente" ? grupoPorNombre(L.grupo) : grupoActivo();
+      if(!g){ showToast("No encontré el grupo."); return; }
+    }
+    var ya = {};
+    g.estudiantes.forEach(function(e){ ya[claveOrdenNombre(e.nombre)] = true; });
+    filas.forEach(function(f){
+      var k = claveOrdenNombre(f.nombre);
+      if(ya[k]){ repetidos++; return; }
+      ya[k] = true; nuevos++;
+      g.estudiantes.push({id: uid(), nombre: f.nombre.trim().toUpperCase()});
+    });
+    state.grupoActivoId = g.id; pasarIndex = null;
+    saveState();
+    L.resultado = {grupo: g.nombre, nuevos: nuevos, repetidos: repetidos, creado: modo === "crear", unidades: (g.unidades || []).length, supa: null, supaError: ""};
+    if(L.registrar){
+      L.guardando = true; render();
+      try {
+        var r = await window.FullStatusSupabase.rpc("importar_alumnos", {p_grupo: g.grupoBase || g.nombre, p_alumnos: filas.map(function(f){ return {matricula: f.matricula, nombre: f.nombre}; })});
+        if(r && r.sinSesion) throw new Error("Inicia sesión en «☁ Alumnos» (administrador) para registrarlos en Supabase.");
+        L.resultado.supa = r;
+        matPorGrupo = {};   // que se vuelvan a consultar las matrículas
+      } catch(e){ L.resultado.supaError = (e && e.message) || String(e); }
+      L.guardando = false;
+    }
+    render();
+    showToast(L.resultado.creado ? "Grupo «" + g.nombre + "» creado con " + nuevos + " alumno(s)." : nuevos + " alumno(s) agregado(s) a «" + g.nombre + "».");
+  }
+  function htmlResultadoIA(R){
+    var h = '<div class="exa-aviso" style="margin-top:10px;"><b>' + (R.creado ? 'Grupo «' + esc(R.grupo) + '» creado' : 'Lista agregada a «' + esc(R.grupo) + '»') + '</b>: ' + R.nuevos + ' alumno(s)' +
+      (R.repetidos ? ' (' + R.repetidos + ' ya estaban)' : '') + (R.creado && R.unidades ? '; con sus ' + R.unidades + ' unidades del programa' : '') + '.';
+    if(R.supaError) h += '<br><span style="color:var(--falta)">No se registraron en Supabase: ' + esc(R.supaError) + '</span>';
+    if(R.supa){
+      var rs = R.supa.resumen || {}, det = R.supa.detalle || [];
+      var nombres = function(est){ return det.filter(function(d){ return d.estado === est; }).map(function(d){ return esc(d.nombre) + (d.anterior ? ' (' + esc(d.anterior) + ')' : ''); }).join(', '); };
+      var partes = [];
+      if(rs.alta) partes.push(rs.alta + ' cuenta(s) nueva(s)');
+      if(rs.reactivado) partes.push(rs.reactivado + ' reactivada(s)');
+      if(rs.cambio_de_grupo) partes.push(rs.cambio_de_grupo + ' pasada(s) de su grupo anterior');
+      if(rs.ya_estaba) partes.push(rs.ya_estaba + ' ya registrada(s)');
+      h += '<br>Supabase: ' + (partes.join(', ') || 'sin cambios') + '.';
+      if(rs.en_otro_grupo) h += '<br><span style="color:var(--falta)">Activos en otro grupo (no se movieron): ' + nombres('en_otro_grupo') + '.</span>';
+      if(rs.otra_matricula) h += '<br><span style="color:var(--falta)">Ya existen en este grupo con otra matrícula (revísalo): ' + nombres('otra_matricula') + '.</span>';
+      if(rs.sin_matricula) h += '<br>Sin matrícula (solo quedaron en tu lista; agrégala con «Editar»): ' + nombres('sin_matricula') + '.';
+    }
+    return h + '</div>';
+  }
+  function renderIaLista(){
+    var L = iaLista;
+    var h = '<div class="card ia-card"><h2>Importar lista con IA</h2>';
+    h += '<p class="helptext" style="margin-top:0;">Sube la lista de la escuela (PDF, foto o Excel). La IA lee nombres y matrículas; tú revisas y con un botón se crea el grupo con sus alumnos y sus cuentas en Supabase. Necesita internet y tu sesión de administrador.</p>';
+    h += '<button class="btn' + (L && L.res ? ' secondary' : '') + '" id="iaElegir"' + (L && L.leyendo ? ' disabled' : '') + '>' + (L && L.leyendo ? 'Leyendo…' : (L && L.res ? 'Leer otra lista' : 'Elegir lista (PDF, foto o Excel)')) + '</button>';
+    h += '<input type="file" id="iaArchivo" accept=".pdf,.xlsx,.csv,.jpg,.jpeg,.png,.webp,image/*,application/pdf" style="display:none"' + (L && L.leyendo ? ' disabled' : '') + '>';
+    if(!L) return h + '</div>';
+    if(L.leyendo) h += '<p class="helptext">Leyendo «' + esc(L.archivo) + '» con la IA… puede tardar unos segundos.</p>';
+    if(L.error){
+      h += '<div class="exa-aviso error" style="margin-top:10px;">' + esc(L.error);
+      if(L.codigo === "falta_clave") h += '<br><br><b>Para activarla:</b> 1) crea una clave en la consola de Claude (platform.claude.com → API keys) y agrega saldo; 2) en Supabase abre tu proyecto → Edge Functions → Secrets → agrega <b>ANTHROPIC_API_KEY</b> con esa clave. No la pegues en ningún chat.';
+      h += '</div>';
+    }
+    if(L.res){
+      if(!L.res.es_lista){
+        h += '<div class="exa-aviso error" style="margin-top:10px;">La IA dice que «' + esc(L.archivo) + '» no parece una lista de alumnos.' + ((L.res.avisos || []).length ? '<br>' + L.res.avisos.map(esc).join('<br>') : '') + '</div>';
+        return h + '</div>';
+      }
+      var marcados = L.filas.filter(function(f){ return f.incl; }).length, sinMat = L.filas.filter(function(f){ return f.incl && !f.matricula; }).length;
+      h += '<p class="helptext">«' + esc(L.archivo) + '»: ' + L.filas.length + ' alumno(s) leído(s). Revisa y corrige antes de guardar.</p>';
+      if((L.res.avisos || []).length) h += '<div class="ia-avisos"><b>Revisa:</b><br>' + L.res.avisos.map(esc).join('<br>') + '</div>';
+      h += '<div class="meta-fields" style="margin-top:10px;"><div class="field"><label for="iaGrupo">Grupo</label><input type="text" id="iaGrupo" value="' + esc(L.grupo) + '" placeholder="Ej. 5A" maxlength="31"></div>';
+      h += '<div class="field"><label for="iaMateria">Materia</label><input type="text" id="iaMateria" value="' + esc(L.materia) + '" placeholder="Ej. Controladores Lógicos de Programación"></div></div>';
+      h += '<div class="ia-filas">';
+      L.filas.forEach(function(f, i){
+        h += '<div class="ia-fila"><input type="checkbox" data-ia-incl="' + i + '"' + (f.incl ? ' checked' : '') + ' aria-label="Incluir"><span class="ia-num">' + (i + 1) + '</span>' +
+          '<input type="text" class="ia-nom" data-ia-nombre="' + i + '" value="' + esc(f.nombre) + '" aria-label="Nombre">' +
+          '<input type="text" class="ia-mat' + (f.matricula ? '' : ' ia-falta') + '" data-ia-mat="' + i + '" value="' + esc(f.matricula) + '" placeholder="Matrícula" aria-label="Matrícula"></div>';
+      });
+      h += '</div>';
+      h += '<label class="ia-check"><input type="checkbox" id="iaRegistrar"' + (L.registrar ? ' checked' : '') + '> Registrar también sus cuentas en Supabase (FullStatus Student y exámenes)</label>';
+      h += '<p class="helptext" id="iaCuenta">' + marcados + ' marcado(s)' + (sinMat ? ' · ' + sinMat + ' sin matrícula' : '') + '</p>';
+      var existe = grupoPorNombre(L.grupo), act = grupoActivo();
+      h += '<div class="row">';
+      if(existe) h += '<button class="btn" id="iaAgregarExistente"' + (L.guardando ? ' disabled' : '') + '>Agregar a «' + esc(existe.nombre) + '»</button>';
+      else h += '<button class="btn" id="iaCrearGrupo"' + (L.guardando ? ' disabled' : '') + '>Crear el grupo con estos alumnos</button>';
+      if(act && act !== existe) h += '<button class="btn secondary" id="iaAgregarActivo"' + (L.guardando ? ' disabled' : '') + '>Agregar a «' + esc(act.nombre) + '»</button>';
+      h += '<button class="btn secondary" id="iaDescartar">Descartar</button></div>';
+      if(L.guardando) h += '<p class="helptext">Registrando en Supabase…</p>';
+    }
+    if(L.resultado) h += htmlResultadoIA(L.resultado);
+    return h + '</div>';
   }
 
   // PRISMAL MESH (21/dic/2026): UNIDADES DEL PROGRAMA POR MATERIA. «Esta es la materia, dala de alta junto con sus unidades»
@@ -5100,6 +5296,34 @@
     });
     var inputProfesor = document.getElementById("inputProfesor");
     if(inputProfesor) inputProfesor.addEventListener("change", function(){ grupoActivo().profesor = inputProfesor.value.trim(); saveState(); });
+
+    // Importar lista con IA
+    var iaArchivo = document.getElementById("iaArchivo");
+    if(iaArchivo) iaArchivo.addEventListener("change", function(){ var f = iaArchivo.files && iaArchivo.files[0]; if(f) leerListaConIA(f); });
+    var iaElegir = document.getElementById("iaElegir");
+    if(iaElegir && iaArchivo) iaElegir.addEventListener("click", function(){ iaArchivo.value = ""; iaArchivo.click(); });
+    var iaGrupo = document.getElementById("iaGrupo");
+    if(iaGrupo) iaGrupo.addEventListener("change", function(){ if(iaLista){ iaLista.grupo = iaGrupo.value.trim(); render(); } });
+    var iaMateria = document.getElementById("iaMateria");
+    if(iaMateria) iaMateria.addEventListener("change", function(){ if(iaLista) iaLista.materia = iaMateria.value.trim(); });
+    var iaCuenta = function(){
+      var el = document.getElementById("iaCuenta"); if(!el || !iaLista) return;
+      var m = iaLista.filas.filter(function(f){ return f.incl; }).length, sm = iaLista.filas.filter(function(f){ return f.incl && !f.matricula; }).length;
+      el.textContent = m + " marcado(s)" + (sm ? " · " + sm + " sin matrícula" : "");
+    };
+    document.querySelectorAll("[data-ia-incl]").forEach(function(c){ c.addEventListener("change", function(){ iaLista.filas[+c.getAttribute("data-ia-incl")].incl = c.checked; iaCuenta(); }); });
+    document.querySelectorAll("[data-ia-nombre]").forEach(function(c){ c.addEventListener("change", function(){ iaLista.filas[+c.getAttribute("data-ia-nombre")].nombre = c.value.toUpperCase().trim(); c.value = iaLista.filas[+c.getAttribute("data-ia-nombre")].nombre; }); });
+    document.querySelectorAll("[data-ia-mat]").forEach(function(c){ c.addEventListener("change", function(){ var v = c.value.replace(/\s+/g, ""); iaLista.filas[+c.getAttribute("data-ia-mat")].matricula = v; c.value = v; c.classList.toggle("ia-falta", !v); iaCuenta(); }); });
+    var iaRegistrar = document.getElementById("iaRegistrar");
+    if(iaRegistrar) iaRegistrar.addEventListener("change", function(){ if(iaLista) iaLista.registrar = iaRegistrar.checked; });
+    var iaCrear = document.getElementById("iaCrearGrupo");
+    if(iaCrear) iaCrear.addEventListener("click", function(){ aplicarListaIA("crear"); });
+    var iaExist = document.getElementById("iaAgregarExistente");
+    if(iaExist) iaExist.addEventListener("click", function(){ aplicarListaIA("existente"); });
+    var iaAct = document.getElementById("iaAgregarActivo");
+    if(iaAct) iaAct.addEventListener("click", function(){ aplicarListaIA("activo"); });
+    var iaDesc = document.getElementById("iaDescartar");
+    if(iaDesc) iaDesc.addEventListener("click", function(){ iaLista = null; render(); });
 
     var btnCrearGrupo = document.getElementById("btnCrearGrupo");
     if(btnCrearGrupo) btnCrearGrupo.addEventListener("click", function(){

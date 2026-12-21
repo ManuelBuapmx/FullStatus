@@ -155,6 +155,16 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## IA: importar listas de alumnos
+
+Primera tarea con IA (elegida por el profesor el 21/dic/2026). Grupos → **«Importar lista con IA»**, en Windows y en el APK.
+
+- **Qué hace:** subes la lista de la escuela (PDF, foto JPG/PNG o Excel .xlsx/.csv). La IA (Claude Sonnet 5.5, API de Anthropic) lee grupo, materia y a cada alumno con su matrícula, y avisa de lo dudoso (matrículas borrosas, filas omitidas, bajas). Revisas y corriges en la pantalla (nombre, matrícula, quién entra) y con un botón:
+  - **«Crear el grupo con estos alumnos»** (con la materia; si es PLC recibe solo sus 3 unidades), o **«Agregar a …»** el grupo que ya existe o el activo (no repite a quien ya está).
+  - Con **«Registrar también sus cuentas en Supabase»** (marcado por omisión), RPC `importar_alumnos`: alta de matrícula nueva, reactiva a quien estaba inactivo en ese grupo, pasa de grupo a quien estaba inactivo en otro (ciclo anterior) y **no toca** a quien está activo en otro grupo (lo avisa). Quien no trae matrícula solo queda en la lista de FullStatus.
+- **Cómo funciona:** la app lee el archivo (las fotos grandes se reducen; el Excel se convierte a texto con ExcelJS) y llama la función Edge **`ia-lista`** (`supabase/functions/ia-lista/index.ts`) con la sesión de administrador (`FullStatusSupabase.funcion`). La función confirma que es el administrador (RPC `soy_admin`), manda el archivo a Claude con salida JSON fija (`output_config.format`) y regresa la lista. No guarda nada: lo guarda la app cuando el profesor confirma.
+- **Clave de la API:** vive solo en Supabase → Edge Functions → Secrets como **`ANTHROPIC_API_KEY`** (se crea en la consola de Claude, platform.claude.com → API keys, con saldo). Nunca va en la app ni en un chat. Sin clave, la pantalla explica cómo activarla. Se paga por uso.
+
 ## Sellos por clase y estaciones (PLC)
 
 Para Controladores Lógicos de Programación (E-CLP-2, Mecatrónica 5.°, desde el 4/ene/2027): un entregable por clase, registrado al momento y sin papel. Mismo `app.js` en Windows y en el APK.
@@ -224,6 +234,12 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-21 12:10 (México) — IA: importar listas de alumnos (Supabase, Windows y APK)
+- **Pedido:** «Necesitas empezar a implementar IA de alguna forma para mejorar la automatización de las tareas» → eligió **Importar listas**; todavía no tiene clave de la API.
+- **Supabase:** función Edge `ia-lista` (JWT obligatorio + `soy_admin`), migraciones `importar_alumnos_desde_lista` y `soy_admin_para_funciones_ia`.
+- **App:** tarjeta «Importar lista con IA» en Grupos; `FullStatusSupabase.funcion` en supabase-asistencias.js.
+- **Probado:** `importar_alumnos` en transacción revertida con datos reales (alta, cambio de grupo de una baja de 7A, activo en otro grupo, sin matrícula, mismo nombre con otra matrícula; sin sesión de administrador → «No autorizado»). La pantalla en Windows (1366 px) y APK (390 px) con la IA simulada: sin clave muestra cómo activarla; Excel → texto; corregir nombre, desmarcar, crear 5A con materia PLC (3 unidades, profesor), registro en Supabase y resumen; volver a leer ofrece «Agregar a 5A» sin repetir. La llamada real a Claude se prueba en cuanto esté la clave.
 
 ### 2026-12-21 11:20 (México) — PLC: la materia trae sus 3 unidades del programa (Windows y APK)
 - **Pedido:** con el programa oficial (E-CLP-2), «dala de alta junto con sus unidades pero no asignes estudiantes aún». Fechas: la propuesta por horas del programa.
