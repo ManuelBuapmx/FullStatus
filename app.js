@@ -1396,18 +1396,43 @@
     return html;
   }
 
+  // PRISMAL MESH (21/dic/2026): UNIDADES DEL PROGRAMA POR MATERIA. «Esta es la materia, dala de alta junto con sus unidades»
+  // (programa E-CLP-2, F-DA-01-PA-LIC-61.1): un grupo de Controladores Lógicos de Programación recibe solo sus 3 unidades
+  // en cuanto se le escribe la materia (o con el botón de Unidades y periodos si no tiene ninguna). Fechas acordadas con el
+  // profesor a partir de las horas del programa (21, 42 y 42 h a 7 h por semana) desde el 4/ene/2027. Los alumnos los agrega él.
+  var PROGRAMAS_MATERIA = [
+    {patron: /controladores logicos/, materia: "CONTROLADORES LÓGICOS DE PROGRAMACIÓN", unidades: [
+      {nombre: "Unidad 1", titulo: "Fundamentos de los Controladores Lógicos Programables (PLC)", desde: "2027-01-04", hasta: "2027-01-22"},
+      {nombre: "Unidad 2", titulo: "Programación de los PLC", desde: "2027-01-25", hasta: "2027-03-05"},
+      {nombre: "Unidad 3", titulo: "Aplicaciones PLCs en procesos industriales", desde: "2027-03-08", hasta: "2027-04-16"}
+    ]}
+  ];
+  function programaDeMateria(materia){
+    var k = claveTexto(materia || "");
+    return k ? (PROGRAMAS_MATERIA.find(function(p){ return p.patron.test(k); }) || null) : null;
+  }
+  // Pone las unidades del programa si el grupo no tiene ninguna. Devuelve cuántas puso.
+  function ponerUnidadesDelPrograma(g){
+    var prog = g && programaDeMateria(g.materia);
+    if(!prog || (Array.isArray(g.unidades) && g.unidades.length)) return 0;
+    g.unidades = prog.unidades.map(function(u){ return {id: uid(), nombre: u.nombre, desde: u.desde, hasta: u.hasta}; });
+    return g.unidades.length;
+  }
   function renderUnidades(g, todasFechas){
     var unidades = unidadesDelGrupo(g);
     var html = '<div class="card">';
     html += "<h2>Unidades y periodos</h2>";
     html += '<p class="helptext" style="margin-top:0;">Define las unidades de la materia con su rango de fechas. Cada fecha registrada se asigna a la unidad cuyo rango la contiene, y puedes filtrar el historial por unidad. Las unidades solo se guardan en la app; no cambian el Excel institucional.</p>';
+    var prog = programaDeMateria(g.materia);
     if(unidades.length === 0){
       html += '<p class="empty">Este grupo todavía no tiene unidades.</p>';
+      if(prog) html += '<div class="row"><button class="btn" id="btnUnidadesPrograma">Poner las '+prog.unidades.length+' unidades del programa</button><span class="helptext" style="margin:0;">'+prog.unidades.map(function(u){ return esc(u.nombre)+': '+displayFecha(u.desde)+' al '+displayFecha(u.hasta); }).join(' · ')+'</span></div>';
     } else {
       html += '<ul class="estudiantes">';
       unidades.forEach(function(u){
         var cuantas = todasFechas.filter(function(f){ return f >= u.desde && f <= u.hasta; }).length;
-        html += '<li><span><b>'+esc(u.nombre)+'</b> — '+displayFecha(u.desde)+' al '+displayFecha(u.hasta)+' <span class="helptext">('+cuantas+' '+(cuantas===1?"día":"días")+')</span></span><button class="btn danger" data-quitar-unidad="'+esc(u.id)+'">Quitar</button></li>';
+        var tit = prog && prog.unidades.find(function(x){ return claveTexto(x.nombre) === claveTexto(u.nombre); });
+        html += '<li><span><b>'+esc(u.nombre)+'</b>'+(tit ? ' <span class="helptext">· '+esc(tit.titulo)+'</span>' : '')+' — '+displayFecha(u.desde)+' al '+displayFecha(u.hasta)+' <span class="helptext">('+cuantas+' '+(cuantas===1?"día":"días")+')</span></span><button class="btn danger" data-quitar-unidad="'+esc(u.id)+'">Quitar</button></li>';
       });
       html += "</ul>";
     }
@@ -5066,7 +5091,13 @@
     });
 
     var inputMateria = document.getElementById("inputMateria");
-    if(inputMateria) inputMateria.addEventListener("change", function(){ grupoActivo().materia = inputMateria.value.trim(); saveState(); });
+    if(inputMateria) inputMateria.addEventListener("change", function(){
+      var g = grupoActivo();
+      g.materia = inputMateria.value.trim();
+      var n = ponerUnidadesDelPrograma(g);   // p. ej. Controladores Lógicos de Programación: sus 3 unidades
+      saveState();
+      if(n){ render(); showToast("Se pusieron las " + n + " unidades del programa de «" + g.materia + "» (ver Historial → Unidades y periodos)."); }
+    });
     var inputProfesor = document.getElementById("inputProfesor");
     if(inputProfesor) inputProfesor.addEventListener("change", function(){ grupoActivo().profesor = inputProfesor.value.trim(); saveState(); });
 
@@ -5108,11 +5139,12 @@
         estudiantes: origen.estudiantes.map(function(est){ return Object.assign({}, est, {id: uid()}); })
       };
       state.hojasPorEliminar = (state.hojasPorEliminar || []).filter(function(h){ return h.trim().toLowerCase() !== nombre.toLowerCase(); });
+      var nUni = ponerUnidadesDelPrograma(nuevo);
       state.grupos.push(nuevo);
       state.grupoActivoId = nuevo.id;
       pasarIndex = null;
       saveState(); render();
-      showToast("Materia «" + materia + "» agregada a " + base + ". Su hoja del Excel se crea al actualizar en Drive.");
+      showToast("Materia «" + materia + "» agregada a " + base + (nUni ? " con sus " + nUni + " unidades del programa" : "") + ". Su hoja del Excel se crea al actualizar en Drive.");
     });
 
     var btnAgregarEstudiante = document.getElementById("btnAgregarEstudiante");
@@ -5411,6 +5443,13 @@
     // Historial
     var selUnidadHistorial = document.getElementById("selUnidadHistorial");
     if(selUnidadHistorial) selUnidadHistorial.addEventListener("change", function(){ histUnidad = selUnidadHistorial.value; render(); });
+    var btnUnidadesPrograma = document.getElementById("btnUnidadesPrograma");
+    if(btnUnidadesPrograma) btnUnidadesPrograma.addEventListener("click", function(){
+      var g = grupoActivo(); if(!g) return;
+      var n = ponerUnidadesDelPrograma(g);
+      saveState(false); render();
+      if(n) showToast("Se pusieron las " + n + " unidades del programa.");
+    });
     var btnAgregarUnidad = document.getElementById("btnAgregarUnidad");
     if(btnAgregarUnidad) btnAgregarUnidad.addEventListener("click", function(){
       var g = grupoActivo();

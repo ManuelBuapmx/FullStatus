@@ -165,6 +165,7 @@ Para Controladores Lógicos de Programación (E-CLP-2, Mecatrónica 5.°, desde 
 - **Trabajos en clase sale solo:** en cada unidad, ✓ del alumno de N clases con sello en ese periodo (escala, máximo N; `aplicarSellosAuto`). Lo que el profesor escriba a mano en la celda, o si cambia el modo o el máximo de la columna, se respeta (`autoTrab`, `cols.trab.autoSellos`).
 - **Candado del examen:** Exámenes → Ajustes → «Elegir alumnos asignados» → elige el grupo → «Con ✓ (sello) en: Clase N» → «Asignar solo a quienes tienen ✓» (`window.FullStatusSellos`): marca a quienes tienen ✓ en esa clase, quita al resto del grupo y avisa quién no tiene cuenta en Supabase; luego «Guardar asignaciones». El examen debe tener «Solo alumnos asignados».
 - **Supabase:** la materia está dada de alta en `materia_unidades` como «CONTROLADORES LÓGICOS DE PROGRAMACIÓN» con 3 unidades (aparece en Exámenes y en Student). Al crear el grupo, la materia debe llamarse así (mayúsculas y acentos no importan).
+- **Unidades del programa (E-CLP-2):** al escribir la materia en un grupo (o con «Agregar otra materia»), si no tiene unidades recibe solas las 3 del programa: Unidad 1 · Fundamentos de los PLC (4–22 ene 2027), Unidad 2 · Programación de los PLC (25 ene – 5 mar) y Unidad 3 · Aplicaciones PLCs en procesos industriales (8 mar – 16 abr), según las horas del programa (21, 42 y 42 h a 7 h por semana). En Historial → Unidades y periodos se ve el título oficial y, si el grupo se queda sin unidades, el botón «Poner las 3 unidades del programa» (`PROGRAMAS_MATERIA`, `ponerUnidadesDelPrograma`). Los alumnos los agrega el profesor.
 
 ## Buscar alumno y revisión de alumnos
 
@@ -223,6 +224,11 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-21 11:20 (México) — PLC: la materia trae sus 3 unidades del programa (Windows y APK)
+- **Pedido:** con el programa oficial (E-CLP-2), «dala de alta junto con sus unidades pero no asignes estudiantes aún». Fechas: la propuesta por horas del programa.
+- Supabase ya la tenía (`materia_unidades`, 3 unidades). Como aún no hay nombre de grupo, no se creó ningún grupo ni alumnos: el grupo que el profesor cree con esa materia recibe solo sus 3 unidades con fechas y título oficial.
+- **Probado** (Windows y APK): grupo nuevo sin alumnos + materia → 3 unidades con sus fechas; Historial muestra los títulos; al quitarlas aparece «Poner las 3 unidades del programa»; un grupo de Inglés no recibe nada.
 
 ### 2026-12-21 08:50 (México) — PLC: sellos por clase, estaciones y candado del examen (Supabase, Windows y APK)
 - **Pedido:** «Contexto operativo – Mejoras FullStatus PLC» (prioridad 1) y «Sigamos».
