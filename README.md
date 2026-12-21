@@ -155,6 +155,17 @@ Pestaña **Grupos → «Ciclo escolar» → «Cerrar ciclo escolar…»** (Windo
 
 Guardas en la app: la marca del equipo vive en `fullstatusCiclo_v1` (`{id, nombre, cerradoEn, excels}`); si el Excel de la escuela es el de un ciclo cerrado se avisa y se pide confirmación antes de leer grupos de él; los arreglos puntuales del ciclo Sep–Dic 2026 (`corregirNombres7A`, `agregarAltasRoster`, `definirUnidades10B`) ya no se aplican en un equipo que cerró un ciclo.
 
+## Sellos por clase y estaciones (PLC)
+
+Para Controladores Lógicos de Programación (E-CLP-2, Mecatrónica 5.°, desde el 4/ene/2027): un entregable por clase, registrado al momento y sin papel. Mismo `app.js` en Windows y en el APK.
+
+- **Encendido por grupo:** Calificaciones → «Trabajos en clase» → «Con sellos por clase» (`califDatos[grupo]._sellosClase`). Si no se ha elegido, solo los grupos cuya materia dice «Controladores…» lo traen encendido; Inglés y Ética siguen igual («Se capturan a mano»).
+- **Pasar lista → «✓ Sellos de la clase»:** por fecha y alumno ✓ cumple / ✗ no cumple / … pendiente, con nota breve (`_sellos[fecha][alumno] = {e, n}`). «✓ a los que faltan por marcar» no incluye a quien tiene falta ese día. La clase se numera sola (clase N = N-ésima fecha con algún ✓ o ✗).
+- **Estaciones 1–5:** cada alumno elige su estación (`_estaciones`); la lista se agrupa por estación con «✓ Todos» / «✗ Todos» para la estación, y cada quien conserva su propio sello.
+- **Trabajos en clase sale solo:** en cada unidad, ✓ del alumno de N clases con sello en ese periodo (escala, máximo N; `aplicarSellosAuto`). Lo que el profesor escriba a mano en la celda, o si cambia el modo o el máximo de la columna, se respeta (`autoTrab`, `cols.trab.autoSellos`).
+- **Candado del examen:** Exámenes → Ajustes → «Elegir alumnos asignados» → elige el grupo → «Con ✓ (sello) en: Clase N» → «Asignar solo a quienes tienen ✓» (`window.FullStatusSellos`): marca a quienes tienen ✓ en esa clase, quita al resto del grupo y avisa quién no tiene cuenta en Supabase; luego «Guardar asignaciones». El examen debe tener «Solo alumnos asignados».
+- **Supabase:** la materia está dada de alta en `materia_unidades` como «CONTROLADORES LÓGICOS DE PROGRAMACIÓN» con 3 unidades (aparece en Exámenes y en Student). Al crear el grupo, la materia debe llamarse así (mayúsculas y acentos no importan).
+
 ## Buscar alumno y revisión de alumnos
 
 Desde el 15/dic/2026, para que no vuelva a pasar «no encuentro a un alumno» (Amador Luna Damián tenía cuenta, exámenes y calificaciones en Supabase pero no estaba en la lista de 7A, así que no salía en Pasar lista, Historial, Calificaciones ni Cuentas). Sección «BUSCAR ALUMNO Y REVISIÓN DE ALUMNOS» de `app.js`.
@@ -212,6 +223,14 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-21 08:50 (México) — PLC: sellos por clase, estaciones y candado del examen (Supabase, Windows y APK)
+- **Pedido:** «Contexto operativo – Mejoras FullStatus PLC» (prioridad 1) y «Sigamos».
+- **Bloque 0:** materia «CONTROLADORES LÓGICOS DE PROGRAMACIÓN» (3 unidades) en `materia_unidades`.
+- **Bloque 1 y 2:** sellos por clase en Pasar lista con nota y estaciones 1–5; Trabajos en clase se llena solo con la cuenta de ✓ (ver «Sellos por clase y estaciones (PLC)»).
+- **Bloque 3:** en las asignaciones del examen, «Asignar solo a quienes tienen ✓» en una clase.
+- **Descartado por ahora:** subir y validar PDFs dentro de FullStatus (no existía; los entregables se siguen entregando por el canal de siempre y en FullStatus queda su sello).
+- **Probado** (Playwright, Windows 1366 px y APK 390 px): grupo 5A de prueba con 6 alumnos → clase 1: ✓/✗/… y nota, «✓ a los que faltan» sin el que faltó; clase 2 por estaciones; Trabajos U1 = [2,1,0,1,0,1] de 2; un valor escrito a mano (2) se respeta tras una 3.ª clase (máx. 3); un grupo de Inglés no muestra nada nuevo. Candado: clase 2 asigna a 3 (nombres con otro orden y acentos), quita al que tuvo ✗ y avisa del que no tiene cuenta. Las pruebas anteriores (sincronización, unidades, etapas automáticas) siguen pasando.
 
 ### 2026-12-21 01:10 (México) — Ver ciclos cerrados, solo en el Admin (Supabase, Windows y APK)
 - **Pedido:** «¿Y qué pasa si ocupo acceso para revisar algo después de cerrar?» → «Que solo se puedan revisar en el admin».

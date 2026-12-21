@@ -621,3 +621,25 @@ html.vista-celular #pillBuscar span{display:inline;}
 .cv-mal{background:#fee2e2;color:#b91c1c;}
 .cv-baja{background:#e5e7eb;color:#374151;}
 .cv-ex summary{cursor:pointer;font-size:.86rem;color:var(--ink-soft);}
+
+/* PRISMAL MESH (21/dic/2026): SELLOS POR CLASE Y ESTACIONES (PLC). */
+.sellos-card h2 small{font-weight:400;font-size:.85rem;}
+.sellos-resumen{display:flex;flex-wrap:wrap;gap:8px 16px;margin:6px 0 10px;font-weight:600;font-size:.92rem;color:var(--ink-soft);}
+.sellos-resumen .sC{color:var(--presente);} .sellos-resumen .sN{color:var(--falta);} .sellos-resumen .sP{color:var(--retardo);}
+.sello-fila{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:8px 2px;border-bottom:1px solid var(--line);}
+.sello-fila:last-child{border-bottom:none;}
+.sello-nom{display:flex;flex-direction:column;min-width:0;flex:1 1 220px;}
+.sello-asis{color:var(--falta);font-weight:600;}
+.sello-nota{color:var(--ink-soft);font-style:italic;}
+.sello-ctrl{display:flex;align-items:center;gap:2px;flex-wrap:wrap;}
+.sello-ctrl .sello-est{width:auto;min-width:88px;min-height:40px;font-size:.85rem;margin-right:4px;flex:0 0 auto;}
+.sello-chip{font-size:1.05rem;}
+.chip.sC.on{background:var(--presente);border-color:var(--presente);color:#fff;}
+.chip.sN.on{background:var(--falta);border-color:var(--falta);color:#fff;}
+.chip.sP.on{background:var(--retardo);border-color:var(--retardo);color:#fff;}
+.sello-nota-btn{margin-left:8px;}
+.sello-estacion{border:1px solid var(--line);border-radius:10px;padding:4px 10px 2px;margin-top:10px;}
+.sello-est-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);}
+.sello-est-acc{margin-left:auto;display:flex;gap:6px;}
+html.vista-celular .sello-nom{flex-basis:100%;}
+html.vista-celular .sello-ctrl{width:100%;justify-content:flex-end;}

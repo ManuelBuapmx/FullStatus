@@ -934,10 +934,18 @@
     var html = '<div class="card">';
     html += '<div class="row" style="justify-content:space-between;">';
     html += '<div class="field" style="margin-bottom:0;"><label for="inputFechaLista">Fecha</label><input type="date" id="inputFechaLista" value="'+pasarFecha+'"></div>';
-    if(pasarViewMode !== "segunda"){
+    var conSellos = sellosActivos(g);
+    if(pasarViewMode === "sellos" && !conSellos) pasarViewMode = "card";
+    if(pasarViewMode !== "segunda" && pasarViewMode !== "sellos"){
       html += '<button class="link-sutil" id="btnToggleVista">'+(pasarViewMode==="card" ? "Ver lista completa" : "Volver a modo tarjeta")+'</button>';
     }
+    if(conSellos) html += '<button class="btn'+(pasarViewMode === "sellos" ? ' secondary' : '')+'" id="btnVistaSellos">'+(pasarViewMode === "sellos" ? "Volver a pasar lista" : "✓ Sellos de la clase")+'</button>';
     html += "</div></div>";
+
+    if(pasarViewMode === "sellos"){
+      html += renderSellos(g);
+      return html;
+    }
 
     if(pasarViewMode === "list"){
       html += renderPasarListaCompleta(g, bucket);
@@ -989,6 +997,54 @@
     html += '<button class="link-sutil" id="btnSaltar">Omitir por ahora</button>';
     html += "</div></div>";
     return html;
+  }
+
+  // Sellos de la clase (ver SELLOS POR CLASE Y ESTACIONES). Una fila por alumno; si hay estaciones, agrupados por estación.
+  function htmlFilaSello(g, e, i, dia, asis, est){
+    var x = dia[e.id] || {}, a = asis[e.id] || "";
+    var h = '<div class="sello-fila'+(x.e ? ' sello-'+x.e : '')+'"><div class="sello-nom"><span>'+(i+1)+'. '+esc(e.nombre)+'</span>';
+    if(a === "A") h += ' <small class="sello-asis">falta hoy</small>';
+    else if(a === "R") h += ' <small class="sello-asis">retardo hoy</small>';
+    if(x.n) h += '<small class="sello-nota">'+esc(x.n)+'</small>';
+    h += '</div><div class="sello-ctrl">';
+    h += '<select class="sello-est" data-estacion-de="'+esc(e.id)+'" aria-label="Estación de '+esc(e.nombre)+'"><option value="">Est. —</option>';
+    for(var n = 1; n <= 5; n++) h += '<option value="'+n+'"'+(est[e.id] === n ? ' selected' : '')+'>Est. '+n+'</option>';
+    h += '</select>';
+    ["C", "N", "P"].forEach(function(v){
+      h += '<button class="chip sello-chip s'+v+(x.e === v ? ' on' : '')+'" data-sello="'+esc(e.id)+'" data-val="'+v+'" title="'+SELLO_NOMBRE[v]+'" aria-pressed="'+(x.e === v ? 'true' : 'false')+'">'+SELLO_TXT[v]+'</button>';
+    });
+    h += '<button class="link-sutil sello-nota-btn" data-sello-nota="'+esc(e.id)+'">'+(x.n ? 'Editar nota' : 'Nota')+'</button>';
+    return h + '</div></div>';
+  }
+  function renderSellos(g){
+    var dia = sellosDelGrupo(g, false)[pasarFecha] || {};
+    var asis = leerAsistenciaBucket(g.id, pasarFecha);
+    var est = estacionesDelGrupo(g, false);
+    var fechas = fechasConSellos(g);
+    var nClase = fechas.indexOf(pasarFecha) >= 0 ? fechas.indexOf(pasarFecha) + 1 : fechas.filter(function(f){ return f < pasarFecha; }).length + 1;
+    var c = {C: 0, N: 0, P: 0}, sin = 0;
+    g.estudiantes.forEach(function(e){ var x = dia[e.id]; if(x && c[x.e] != null) c[x.e]++; else sin++; });
+    var html = '<div class="card sellos-card"><h2>Sellos · clase '+nClase+' <small class="helptext">('+esc(displayFecha(pasarFecha))+')</small></h2>';
+    html += '<p class="helptext" style="margin-top:0;">El entregable de hoy: <b>✓</b> cumple, <b>✗</b> no cumple, <b>…</b> pendiente. La cuenta de ✓ de cada unidad llena «Trabajos en clase» (si escribes un valor a mano en Calificaciones, se respeta).</p>';
+    html += '<div class="sellos-resumen"><span class="sC">✓ '+c.C+'</span><span class="sN">✗ '+c.N+'</span><span class="sP">… '+c.P+'</span><span>sin marcar '+sin+'</span></div>';
+    if(sin) html += '<div class="row"><button class="btn secondary" id="btnSellosTodos">✓ a los '+sin+' que faltan por marcar</button><span class="helptext" style="margin:0;">No incluye a quien tiene falta hoy.</span></div>';
+    var porEst = {}, hayEst = false;
+    g.estudiantes.forEach(function(e, i){
+      var n = est[e.id] || 0; if(n) hayEst = true;
+      (porEst[n] = porEst[n] || []).push({e: e, i: i});
+    });
+    if(!hayEst){
+      html += '<div class="sello-lista">'+g.estudiantes.map(function(e, i){ return htmlFilaSello(g, e, i, dia, asis, est); }).join("")+'</div>';
+      html += '<p class="helptext">Para trabajar por estaciones, elige la estación (1-5) de cada alumno: aparecen agrupados y puedes marcar a toda la estación de una vez.</p>';
+    } else {
+      [1, 2, 3, 4, 5, 0].forEach(function(n){
+        var lista = porEst[n]; if(!lista) return;
+        html += '<div class="sello-estacion"><div class="sello-est-cab"><b>'+(n ? 'Estación '+n : 'Sin estación')+'</b> <small class="helptext">('+lista.length+')</small>';
+        if(n) html += '<span class="sello-est-acc"><button class="btn secondary" data-est-todos="'+n+'" data-val="C">✓ Todos</button><button class="btn secondary" data-est-todos="'+n+'" data-val="N">✗ Todos</button></span>';
+        html += '</div>'+lista.map(function(x){ return htmlFilaSello(g, x.e, x.i, dia, asis, est); }).join("")+'</div>';
+      });
+    }
+    return html + '</div>';
   }
 
   // Consulta a Supabase (solo lectura, solo admin) qué alumnos del grupo tienen matrícula.
@@ -2913,6 +2969,85 @@
     var n = parseInt(v, 10);
     return isFinite(n) && n >= 0 ? n : null;
   }
+  // PRISMAL MESH (21/dic/2026): SELLOS POR CLASE Y ESTACIONES (PLC, Mecatrónica, desde ene/2027). Por grupo, en Pasar lista
+  // se registra el entregable de cada clase: ✓ cumple, ✗ no cumple o … pendiente, con una nota breve. La cuenta de ✓ de cada
+  // unidad llena «Trabajos en clase» (escala: ✓ de N clases con sellos); lo que el profesor escriba a mano se respeta.
+  // Se guarda en califDatos[grupo]._sellos[fecha][alumno] = {e: "C"|"N"|"P", n: nota} y las estaciones (1-5) en
+  // califDatos[grupo]._estaciones[alumno]; viajan con la sincronización Windows <-> APK como el resto de calificaciones.
+  // Encendido por grupo (_sellosClase); si no se ha elegido, solo los grupos de «Controladores Lógicos…» lo traen encendido,
+  // así Inglés y Ética no cambian.
+  var SELLO_TXT = {C: "✓", N: "✗", P: "…"};
+  var SELLO_NOMBRE = {C: "cumple", N: "no cumple", P: "pendiente"};
+  function sellosActivos(g){
+    var cd = g && califDatos[g.id];
+    if(cd && typeof cd._sellosClase === "boolean") return cd._sellosClase;
+    return !!g && /controladores/.test(claveTexto(g.materia || ""));
+  }
+  function sellosDelGrupo(g, crear){
+    if(!califDatos[g.id]){ if(!crear) return {}; califDatos[g.id] = {}; }
+    if(!califDatos[g.id]._sellos){ if(!crear) return {}; califDatos[g.id]._sellos = {}; }
+    return califDatos[g.id]._sellos;
+  }
+  function estacionesDelGrupo(g, crear){
+    if(!califDatos[g.id]){ if(!crear) return {}; califDatos[g.id] = {}; }
+    if(!califDatos[g.id]._estaciones){ if(!crear) return {}; califDatos[g.id]._estaciones = {}; }
+    return califDatos[g.id]._estaciones;
+  }
+  // Fechas con al menos un ✓ o ✗ (una clase «con sello»), en orden; opcionalmente dentro de un periodo.
+  function fechasConSellos(g, desde, hasta){
+    var s = sellosDelGrupo(g, false);
+    return Object.keys(s).filter(function(f){
+      if((desde && f < desde) || (hasta && f > hasta)) return false;
+      var dia = s[f] || {};
+      return Object.keys(dia).some(function(id){ var x = dia[id]; return x && (x.e === "C" || x.e === "N"); });
+    }).sort();
+  }
+  // Llena «Trabajos en clase» de una unidad con la cuenta de ✓. Devuelve true si cambió algo.
+  function aplicarSellosAuto(g, unidad){
+    if(!sellosActivos(g) || !unidad || !unidad.desde || !unidad.hasta) return false;
+    var fechas = fechasConSellos(g, unidad.desde, unidad.hasta);
+    if(!fechas.length) return false;
+    var s = sellosDelGrupo(g, false), datos = califBucket(g.id, unidad.id), cambio = false;
+    var ct = datos.cols.trab;
+    if(!ct || ct.autoSellos || (!ct.modo && (ct.max == null || String(ct.max) === ""))){
+      var nuevo = {modo: "escala", max: String(fechas.length), autoSellos: true};
+      if(!ct || ct.modo !== nuevo.modo || String(ct.max) !== nuevo.max || !ct.autoSellos){ datos.cols.trab = nuevo; cambio = true; }
+    }
+    if(!datos.autoTrab) datos.autoTrab = {};
+    g.estudiantes.forEach(function(e){
+      var n = 0;
+      fechas.forEach(function(f){ var x = (s[f] || {})[e.id]; if(x && x.e === "C") n++; });
+      var txt = String(n);
+      var d = datos.alumnos[e.id] || (datos.alumnos[e.id] = {});
+      var act = d.trab, vacio = act == null || String(act).trim() === "";
+      if(vacio || String(act) === datos.autoTrab[e.id]){
+        if(String(act) !== txt){ d.trab = txt; cambio = true; }
+        if(datos.autoTrab[e.id] !== txt){ datos.autoTrab[e.id] = txt; cambio = true; }
+      }
+    });
+    return cambio;
+  }
+  function aplicarSellosAutoGrupo(g){
+    var cambio = false;
+    unidadesDelGrupo(g).forEach(function(u){ if(aplicarSellosAuto(g, u)) cambio = true; });
+    return cambio;
+  }
+  // Para la pestaña Exámenes (supabase-examenes.js): las clases con sellos de un grupo y quiénes tienen ✓ en una de ellas.
+  window.FullStatusSellos = {
+    clases: function(nombreGrupo){
+      var k = claveIdentidad(nombreGrupo || "");
+      var g = state.grupos.find(function(x){ return claveIdentidad(x.grupoBase || x.nombre) === k || claveIdentidad(x.nombre) === k; });
+      if(!g || !sellosActivos(g)) return [];
+      return fechasConSellos(g).map(function(f, i){ return {n: i + 1, fecha: f}; });
+    },
+    cumplen: function(nombreGrupo, fecha){
+      var k = claveIdentidad(nombreGrupo || "");
+      var g = state.grupos.find(function(x){ return claveIdentidad(x.grupoBase || x.nombre) === k || claveIdentidad(x.nombre) === k; });
+      if(!g) return [];
+      var dia = sellosDelGrupo(g, false)[fecha] || {};
+      return g.estudiantes.filter(function(e){ return dia[e.id] && dia[e.id].e === "C"; }).map(function(e){ return e.nombre; });
+    }
+  };
   // «Aplicar desde la unidad N»: en un cuatrimestre normal el límite rige desde la unidad 1 (valor por omisión);
   // si el grupo ya va en la última unidad, se puede poner N = última y las anteriores no se marcan por faltas.
   function faltasDesdeUnidad(g){
@@ -3719,6 +3854,7 @@
     asegurarMatriculas(g, true);   // la matrícula es lo que relaciona al alumno con su examen
     asegurarExamenesAuto();
     var autoRes = aplicarExamenesAuto(g, unidad);
+    if(aplicarSellosAuto(g, unidad)) guardarCalificaciones();   // «Trabajos en clase» desde los sellos de Pasar lista
     var r = calcularCalificaciones(g, unidad);
     // (10/dic/2026) Reprobados SIN examen ordinario capturado: si presentaron el Remedial en línea, se trae su calificación
     // para que entren a la lista de Remedial. A quien no tiene resultado no se le agrega nada (no se llena la lista con
@@ -3766,6 +3902,9 @@
       html += '<option value="'+id+'" '+(id===r.modeloId?"selected":"")+'>'+CALIF_MODELOS[id].nombre+'</option>';
     });
     html += '</select></div>';
+    var sellosOn = sellosActivos(g);
+    html += '<div class="field" style="margin-bottom:0;" title="Con sellos, la cuenta de ✓ de cada clase (Pasar lista → Sellos de la clase) llena Trabajos en clase."><label for="selTrabSellos">Trabajos en clase</label><select id="selTrabSellos">';
+    html += '<option value="0"'+(sellosOn ? '' : ' selected')+'>Se capturan a mano</option><option value="1"'+(sellosOn ? ' selected' : '')+'>Con sellos por clase</option></select></div>';
     html += '<div class="field" style="margin-bottom:0;" title="Se cuenta por unidad (injustificadas + 1 por cada 3 retardos). Quien la exceda queda reprobado aunque su calificación apruebe."><label for="selMaxFaltas">Máx. de faltas permitidas</label><select id="selMaxFaltas">';
     html += '<option value="" '+(r.maxFaltas == null ? "selected" : "")+'>Sin límite</option>';
     for(var mf = 1; mf <= 40; mf++){ html += '<option value="'+mf+'" '+(r.maxFaltas === mf ? "selected" : "")+'>'+mf+'</option>'; }
@@ -4700,6 +4839,7 @@
         var datos = califBucket(g.id, u.id), campo = sel.getAttribute("data-calif-modo");
         if(!datos.cols[campo]) datos.cols[campo] = {};
         datos.cols[campo].modo = sel.value;
+        delete datos.cols[campo].autoSellos;   // el profesor lo cambió a mano: los sellos ya no lo tocan
         guardarCalificaciones(); render();
       });
     });
@@ -4709,6 +4849,7 @@
         var datos = califBucket(g.id, u.id), campo = inp.getAttribute("data-calif-max");
         if(!datos.cols[campo]) datos.cols[campo] = {};
         datos.cols[campo].max = inp.value;
+        delete datos.cols[campo].autoSellos;
         guardarCalificaciones(); refrescarTotalesCalif();
       });
     });
@@ -4787,6 +4928,15 @@
       if(!califDatos[g.id]) califDatos[g.id] = {};
       califDatos[g.id]._modelo = selModeloCalif.value;
       guardarCalificaciones(); render();
+    });
+    var selTrabSellos = document.getElementById("selTrabSellos");
+    if(selTrabSellos) selTrabSellos.addEventListener("change", function(){
+      var g = grupoActivo(); if(!g) return;
+      if(!califDatos[g.id]) califDatos[g.id] = {};
+      califDatos[g.id]._sellosClase = selTrabSellos.value === "1";
+      if(califDatos[g.id]._sellosClase) aplicarSellosAutoGrupo(g);
+      guardarCalificaciones(); render();
+      showToast(califDatos[g.id]._sellosClase ? "Listo: en Pasar lista aparece «✓ Sellos de la clase»." : "Trabajos en clase vuelve a capturarse a mano.");
     });
     var selMaxFaltas = document.getElementById("selMaxFaltas");
     if(selMaxFaltas) selMaxFaltas.addEventListener("change", function(){
@@ -5058,7 +5208,7 @@
       var continuar = function(){
         pasarFecha = fecha;
         pasarIndex = null;
-        pasarViewMode = "card";
+        pasarViewMode = pasarViewMode === "sellos" ? "sellos" : "card";
         pasarSegundaLista = null;
         pasarSegundaIndex = null;
         render();
@@ -5068,6 +5218,61 @@
         return;
       }
       continuar();
+    });
+    // Sellos por clase y estaciones (PLC)
+    function guardarSellos(g){ aplicarSellosAutoGrupo(g); guardarCalificaciones(); render(); }
+    var btnVistaSellos = document.getElementById("btnVistaSellos");
+    if(btnVistaSellos) btnVistaSellos.addEventListener("click", function(){ pasarViewMode = pasarViewMode === "sellos" ? "card" : "sellos"; render(); });
+    document.querySelectorAll("[data-sello]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var g = grupoActivo(); if(!g) return;
+        var s = sellosDelGrupo(g, true), id = b.getAttribute("data-sello"), v = b.getAttribute("data-val");
+        var dia = s[pasarFecha] || (s[pasarFecha] = {}), x = dia[id] || {};
+        if(x.e === v){ delete x.e; } else { x.e = v; }
+        if(x.e || x.n) dia[id] = x; else delete dia[id];
+        if(!Object.keys(dia).length) delete s[pasarFecha];
+        guardarSellos(g);
+      });
+    });
+    document.querySelectorAll("[data-sello-nota]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var g = grupoActivo(); if(!g) return;
+        var id = b.getAttribute("data-sello-nota"), e = g.estudiantes.find(function(x){ return x.id === id; });
+        var s = sellosDelGrupo(g, true), x = (s[pasarFecha] || {})[id] || {};
+        pedirTexto("Nota del entregable de " + (e ? e.nombre : "este alumno") + " (" + displayFecha(pasarFecha) + "):", function(valor){
+          var dia = s[pasarFecha] || (s[pasarFecha] = {}), y = dia[id] || {};
+          var t = String(valor || "").trim().slice(0, 200);
+          if(t) y.n = t; else delete y.n;
+          if(y.e || y.n) dia[id] = y; else delete dia[id];
+          if(!Object.keys(dia).length) delete s[pasarFecha];
+          guardarSellos(g);
+        }, {valor: x.n || "", placeholder: "Ej. le faltó el diagrama de conexión"});
+      });
+    });
+    document.querySelectorAll("[data-estacion-de]").forEach(function(sel){
+      sel.addEventListener("change", function(){
+        var g = grupoActivo(); if(!g) return;
+        var est = estacionesDelGrupo(g, true), id = sel.getAttribute("data-estacion-de"), n = parseInt(sel.value, 10);
+        if(n >= 1 && n <= 5) est[id] = n; else delete est[id];
+        guardarCalificaciones(); render();
+      });
+    });
+    document.querySelectorAll("[data-est-todos]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var g = grupoActivo(); if(!g) return;
+        var n = parseInt(b.getAttribute("data-est-todos"), 10), v = b.getAttribute("data-val");
+        var est = estacionesDelGrupo(g, false), s = sellosDelGrupo(g, true), dia = s[pasarFecha] || (s[pasarFecha] = {});
+        g.estudiantes.forEach(function(e){ if(est[e.id] === n){ var x = dia[e.id] || {}; x.e = v; dia[e.id] = x; } });
+        guardarSellos(g);
+      });
+    });
+    var btnSellosTodos = document.getElementById("btnSellosTodos");
+    if(btnSellosTodos) btnSellosTodos.addEventListener("click", function(){
+      var g = grupoActivo(); if(!g) return;
+      var s = sellosDelGrupo(g, true), dia = s[pasarFecha] || (s[pasarFecha] = {}), asis = leerAsistenciaBucket(g.id, pasarFecha);
+      g.estudiantes.forEach(function(e){ var x = dia[e.id] || {}; if(!x.e && asis[e.id] !== "A"){ x.e = "C"; dia[e.id] = x; } });
+      if(!Object.keys(dia).length) delete s[pasarFecha];
+      guardarSellos(g);
     });
     var btnToggleVista = document.getElementById("btnToggleVista");
     if(btnToggleVista) btnToggleVista.addEventListener("click", function(){

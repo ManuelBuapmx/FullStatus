@@ -1127,7 +1127,7 @@
     selG.appendChild(h('option', { value: '', text: 'Todos los grupos' }));
     grupos.forEach(function (g) { selG.appendChild(h('option', { value: g, text: g })); });
     selG.value = a.grupo; if (selG.selectedIndex < 0) selG.value = '';
-    selG.addEventListener('change', function () { a.grupo = selG.value; pintar(); });
+    selG.addEventListener('change', function () { a.grupo = selG.value; a.avisoSellos = ''; pintar(); });
     var buscar = h('input', { type: 'text', id: 'asigBuscar' + m.id, placeholder: 'Buscar por nombre o matrícula', value: a.buscar });
     buscar.addEventListener('change', function () { a.buscar = buscar.value; pintar(); });
     // Búsqueda por palabras en cualquier orden: «brandon bravo» encuentra a «PEREZ BRAVO BRANDON URIEL».
@@ -1146,6 +1146,37 @@
       boton('Marcar los que se ven', 'secondary', function () { visibles.forEach(function (x) { a.elegidos[x.matricula] = true; }); pintar(); }),
       boton('Quitar los que se ven', 'secondary', function () { visibles.forEach(function (x) { delete a.elegidos[x.matricula]; }); pintar(); })
     ]));
+    // PRISMAL MESH (21/dic/2026): CANDADO POR SELLOS (PLC). Si el grupo elegido registra sellos por clase en Pasar lista
+    // (window.FullStatusSellos, app.js), se puede asignar el examen solo a quienes tienen ✓ en una clase (p. ej. el examen
+    // corto, solo tras entregar el E1 de la clase 7). El nombre se compara sin acentos y sin importar el orden.
+    var clasesSellos = [];
+    try { if (a.grupo && window.FullStatusSellos) clasesSellos = window.FullStatusSellos.clases(a.grupo) || []; } catch (e) { clasesSellos = []; }
+    if (clasesSellos.length) {
+      var claveOrden = function (t) { return sinAcentos(t).split(/\s+/).filter(Boolean).sort().join(' '); };
+      var selClase = h('select', { id: 'asigClase' + m.id });
+      clasesSellos.forEach(function (c) { var f = String(c.fecha).split('-'); selClase.appendChild(h('option', { value: c.fecha, text: 'Clase ' + c.n + ' (' + f[2] + '/' + f[1] + ')' })); });
+      selClase.value = a.claseSellos || clasesSellos[clasesSellos.length - 1].fecha;   // por omisión, la clase más reciente
+      if (selClase.selectedIndex < 0) selClase.selectedIndex = clasesSellos.length - 1;
+      selClase.addEventListener('change', function () { a.claseSellos = selClase.value; });
+      caja.appendChild(h('div', { 'class': 'row', style: 'align-items:flex-end;margin-top:8px' }, [
+        h('div', { 'class': 'field', style: 'margin-bottom:0;min-width:170px' }, [h('label', { 'for': 'asigClase' + m.id, text: 'Con ✓ (sello) en' }), selClase]),
+        boton('Asignar solo a quienes tienen ✓', 'secondary', function () {
+          a.claseSellos = selClase.value;
+          var cumplen = {}, sinCuenta = [];
+          (window.FullStatusSellos.cumplen(a.grupo, selClase.value) || []).forEach(function (n) { cumplen[claveOrden(n)] = n; });
+          var delGrupo = a.alumnos.filter(function (x) { return (x.grupo || '(sin grupo)') === a.grupo; }), vistos = {};
+          delGrupo.forEach(function (x) {
+            var k = claveOrden(x.nombre);
+            if (cumplen[k]) { a.elegidos[x.matricula] = true; vistos[k] = true; } else delete a.elegidos[x.matricula];
+          });
+          Object.keys(cumplen).forEach(function (k) { if (!vistos[k]) sinCuenta.push(cumplen[k]); });
+          a.avisoSellos = 'Quedan asignados ' + Object.keys(vistos).length + ' alumno(s) de ' + a.grupo + ' con ✓ en esa clase; al resto del grupo se le quitó.' +
+            (sinCuenta.length ? ' Sin cuenta en Supabase (no se pudieron asignar): ' + sinCuenta.join(', ') + '.' : '') + ' Falta pulsar «Guardar asignaciones».';
+          pintar();
+        })
+      ]));
+      if (a.avisoSellos) caja.appendChild(h('p', { 'class': 'helptext', text: a.avisoSellos }));
+    }
     var lista = h('div', { style: 'max-height:300px;overflow:auto;margin:10px 0;border:1px solid var(--line, #cbd5e1);border-radius:6px' });
     visibles.forEach(function (x) {
       var otra = a.otra[x.matricula];
