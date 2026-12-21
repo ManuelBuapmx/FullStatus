@@ -213,6 +213,13 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-21 01:00 (México) — Cierre del cuatrimestre: todos aprobados (solo datos)
+- A pedido del profesor («Todos aprobaron… con eso damos por concluido el cuatrimestre») se publicaron 25 calificaciones de etapa con la mínima aprobatoria en la etapa siguiente a lo que ya tenía cada alumno, en `calificaciones_etapa` y como captura a mano en `admin_sync`:
+  - 4C Ética U3: remedial capturado de 7 publicado (Ortiz Torres, Gutiérrez Jiménez, Luna Machorro, González Dávila); remedial capturado de 5 publicado y Ext 1 = 7 (Díaz García, López Cruz, Villamil Rojas, Rojas Rodríguez, Rojas Rojas, Vásquez Castillo, Apolinar Maldonado). 4C U1: Ortiz Torres Ext 1 = 7.
+  - 10A y 10B Inglés IX U2 (mínimo 8): Cadenas Iniesta, Sandoval Mendoza y Ramos Chávez, Ext 1 = 8.
+  - 1C Inglés I U2: De la Cruz Nolasco y Tapia Basilio, remedial = 7. 7B Inglés VI U1: Ortiz Ortiz Chistoper, remedial = 7.
+- Resultado: 0 reprobados en 10A, 10B, 1C, 4C, 7A y 7B (sin contar la cuenta de prueba «HELLO» de 7A).
+
 ### 2026-12-21 00:55 (México) — Cierre de extraordinarios de Inglés VI (solo datos)
 - A pedido del profesor: se dieron de baja (`alumnos.activo = false`) Galindo Barrales Josué, García Hernández Pedro Ignacio y Sánchez Norato José Ángel (7A), los 3 que quedaban para el Ext 3; ya no entran a Student ni se les marca «No presentó».
 - Ext 2 de la U2 aprobado con **7**: Amador Luna Damián (7A, el examen en línea daba 6.5) y Pérez Ramos Iván Oswaldo (7B), en `calificaciones_etapa` y en la sincronización (`admin_sync`, como captura a mano para que el examen en línea no la reemplace). A Damián se le quitó la asignación del Ext 3 de la U2.
