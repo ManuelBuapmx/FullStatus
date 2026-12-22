@@ -1,13 +1,19 @@
 // Propiedad intelectual de PRISMAL MESH. Todos los derechos reservados.
 // PRISMAL MESH (21/dic/2026): IA · LEER LISTAS DE ALUMNOS (FullStatus Admin, Windows y APK).
 // «Necesitas empezar a implementar IA…» → primera tarea elegida por el profesor: «Importar listas».
-// Recibe la lista de la escuela (PDF, foto o el texto de un Excel), se la manda a Claude (API de Anthropic) y devuelve
-// {es_lista, grupo, materia, alumnos:[{matricula, nombre}], avisos}. No guarda nada: el profesor revisa en la app y
+// PRISMAL MESH (22/dic/2026): «no voy a estar pagando una IA, quiero todo gratis» → ahora usa la IA GRATUITA de Google
+// (Gemini, plan gratis de Google AI Studio, sin tarjeta; secreto GEMINI_API_KEY). Si algún día se pone ANTHROPIC_API_KEY
+// y no hay clave de Gemini, usa Claude. La app ya lee sola (sin IA) el Excel y el PDF con texto: aquí solo llegan fotos,
+// PDF escaneados o listas que no se entendieron.
+// Devuelve {es_lista, grupo, materia, alumnos:[{matricula, nombre}], avisos}. No guarda nada: el profesor revisa en la app y
 // después la app crea el grupo y registra a los alumnos (RPC importar_alumnos).
-// Seguridad: solo el administrador (RPC soy_admin con su propia sesión). La clave de Claude vive en los secretos de
-// Supabase (ANTHROPIC_API_KEY); nunca llega a la app ni al navegador.
+// Seguridad: solo el administrador (RPC soy_admin con su propia sesión). Las claves viven en los secretos de Supabase;
+// nunca llegan a la app ni al navegador.
 
-const MODELO = "claude-sonnet-5-5";
+// Modelos gratuitos de Gemini, en orden: si uno no existe o se acabó su cupo del día, se prueba el siguiente.
+const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
+  .split(",").map((m) => m.trim()).filter(Boolean);
+const MODELO = "claude-sonnet-5-5";   // solo si hay ANTHROPIC_API_KEY y no GEMINI_API_KEY
 const VERSION_API = "2026-10-21";
 const MAX_BASE64 = 14_000_000;   // ≈ 10 MB de archivo
 const MAX_TEXTO = 200_000;
@@ -55,7 +61,7 @@ Reglas:
 - avisos: frases cortas en español sobre lo que el profesor debe revisar (nombres o matrículas borrosos o cortados, filas omitidas y por qué, matrículas repetidas). Si todo se leyó bien, deja la lista vacía.
 - Si el documento no es una lista de alumnos: es_lista=false, alumnos=[] y explica en avisos qué es.`;
 
-function mensajeError(status: number, cuerpo: any): string {
+function mensajeErrorClaude(status: number, cuerpo: any): string {
   const m = String(cuerpo?.error?.message || "");
   if (status === 401 || status === 403) return "La clave de la API de Claude no es válida o no tiene permiso. Revísala en los secretos de Supabase (ANTHROPIC_API_KEY).";
   if (/credit|balance|billing/i.test(m)) return "La cuenta de la API de Claude no tiene saldo. Agrega crédito en la consola de Claude.";
@@ -63,6 +69,69 @@ function mensajeError(status: number, cuerpo: any): string {
   if (status === 529 || status >= 500) return "La IA está saturada en este momento. Vuelve a intentar en un minuto.";
   if (status === 413 || /too large|size/i.test(m)) return "El archivo es demasiado grande. Prueba con un PDF más ligero o una foto más pequeña.";
   return "La IA no pudo leer el archivo" + (m ? ": " + m : ".");
+}
+
+function mensajeErrorGemini(status: number, cuerpo: any): string {
+  const m = String(cuerpo?.error?.message || "");
+  const st = String(cuerpo?.error?.status || "");
+  if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de la IA gratuita (Gemini) no es válida. Crea otra en aistudio.google.com y cámbiala en los secretos de Supabase (GEMINI_API_KEY).";
+  if (status === 429 || st === "RESOURCE_EXHAUSTED") return "Se acabó por ahora el cupo gratuito de la IA. Espera un minuto (o hasta mañana si fueron muchas) y vuelve a intentar; mientras, usa la lista en Excel o en PDF.";
+  if (/location|region|not supported/i.test(m)) return "La IA gratuita de Google no está disponible en la región del servidor.";
+  if (status >= 500) return "La IA está saturada en este momento. Vuelve a intentar en un minuto.";
+  if (status === 413 || /too large|size/i.test(m)) return "El archivo es demasiado grande. Prueba con un PDF más ligero o una foto más pequeña.";
+  return "La IA no pudo leer el archivo" + (m ? ": " + m : ".");
+}
+
+// El JSON que devuelve la IA, aunque venga entre ``` o con texto alrededor.
+function leerJson(texto: string): any {
+  const t = String(texto || "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+  try { return JSON.parse(t); } catch (_e) { /* sigue */ }
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i >= 0 && j > i) { try { return JSON.parse(t.slice(i, j + 1)); } catch (_e) { /* nada */ } }
+  return null;
+}
+
+const FORMATO_JSON = `
+
+Responde SOLO con un objeto JSON (sin texto antes ni después, sin \`\`\`) con esta forma exacta:
+{"es_lista": true, "grupo": "5A", "materia": "", "alumnos": [{"matricula": "25324101", "nombre": "APELLIDO APELLIDO NOMBRE"}], "avisos": []}`;
+
+type Parte = Record<string, unknown>;
+
+async function leerConGemini(clave: string, partes: Parte[]): Promise<{ ok: true; lista: any; modelo: string; uso: any } | { ok: false; status: number; mensaje: string }> {
+  let ultimo: { status: number; mensaje: string } = { status: 502, mensaje: "La IA no respondió." };
+  for (const modelo of MODELOS_GEMINI) {
+    let resp: Response;
+    try {
+      resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelo) + ":generateContent", {
+        method: "POST",
+        headers: { "x-goog-api-key": clave, "content-type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: INSTRUCCIONES + FORMATO_JSON }] },
+          contents: [{ role: "user", parts: partes }],
+          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 16000 },
+        }),
+      });
+    } catch (_e) {
+      return { ok: false, status: 502, mensaje: "No se pudo conectar con la IA. Revisa la conexión y vuelve a intentar." };
+    }
+    const datos: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos) };
+      // Modelo que ya no existe o sin cupo: probar el siguiente. Clave mala u otro error: no tiene caso seguir.
+      if (resp.status === 404 || resp.status === 429 || resp.status >= 500) continue;
+      return { ok: false, ...ultimo };
+    }
+    if (datos?.promptFeedback?.blockReason) return { ok: false, status: 502, mensaje: "La IA no quiso procesar este archivo." };
+    const cand = (datos?.candidates || [])[0] || {};
+    const texto = ((cand.content || {}).parts || []).filter((p: any) => p && typeof p.text === "string" && !p.thought).map((p: any) => p.text).join("");
+    if (cand.finishReason === "MAX_TOKENS" && !leerJson(texto)) return { ok: false, status: 502, mensaje: "La lista es demasiado larga para leerla de una vez; divídela en partes." };
+    const lista = leerJson(texto);
+    if (!lista) { ultimo = { status: 502, mensaje: "La respuesta de la IA no se pudo leer. Vuelve a intentar." }; continue; }
+    const u = datos?.usageMetadata || {};
+    return { ok: true, lista, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null } };
+  }
+  return { ok: false, ...ultimo };
 }
 
 Deno.serve(async (req: Request) => {
@@ -84,10 +153,11 @@ Deno.serve(async (req: Request) => {
     return json({ error: "no_autorizado", mensaje: "No se pudo comprobar la sesión de administrador." }, 403);
   }
 
-  // 2) La clave de Claude.
-  const clave = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
-  if (!clave) {
-    return json({ error: "falta_clave", mensaje: "Falta la clave de la API de Claude. Guárdala en Supabase → Edge Functions → Secrets con el nombre ANTHROPIC_API_KEY." }, 503);
+  // 2) La clave: primero la IA gratuita (Gemini); Claude solo si no hay clave de Gemini y sí de Claude.
+  const claveGemini = Deno.env.get("GEMINI_API_KEY") ?? "";
+  const clave = claveGemini ? "" : (Deno.env.get("ANTHROPIC_API_KEY") ?? "");
+  if (!claveGemini && !clave) {
+    return json({ error: "falta_clave", mensaje: "Falta la clave de la IA gratuita. Créala gratis en aistudio.google.com («Get API key») y guárdala en Supabase → Edge Functions → Secrets con el nombre GEMINI_API_KEY." }, 503);
   }
 
   // 3) El archivo.
@@ -116,7 +186,26 @@ Deno.serve(async (req: Request) => {
   }
   contenido.push({ type: "text", text: "Extrae la lista de alumnos de este documento (" + nombreArchivo + ")." });
 
-  // 4) Claude.
+  // 4a) Gemini (gratis). Mismo contenido, en el formato de Google.
+  if (claveGemini) {
+    const partes: Parte[] = contenido.map((b: any) =>
+      b.type === "text" ? { text: b.text } : { inline_data: { mime_type: b.source.media_type, data: b.source.data } });
+    const r = await leerConGemini(claveGemini, partes);
+    if (!r.ok) return json({ error: "ia", mensaje: r.mensaje }, 502);
+    const lista = r.lista;
+    return json({
+      ok: true,
+      es_lista: !!lista.es_lista,
+      grupo: String(lista.grupo || ""),
+      materia: String(lista.materia || ""),
+      alumnos: Array.isArray(lista.alumnos) ? lista.alumnos.map((a: any) => ({ matricula: String(a?.matricula || "").replace(/\s/g, ""), nombre: String(a?.nombre || "").trim().toUpperCase() })).filter((a: any) => a.nombre) : [],
+      avisos: Array.isArray(lista.avisos) ? lista.avisos.map(String) : [],
+      modelo: r.modelo,
+      uso: r.uso,
+    });
+  }
+
+  // 4b) Claude (de pago; solo si así se configuró).
   let resp: Response;
   try {
     resp = await fetch("https://api.anthropic.com/v1/messages", {
@@ -134,7 +223,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "red", mensaje: "No se pudo conectar con la IA. Revisa la conexión y vuelve a intentar." }, 502);
   }
   const datosIA: any = await resp.json().catch(() => ({}));
-  if (!resp.ok) return json({ error: "ia", mensaje: mensajeError(resp.status, datosIA) }, 502);
+  if (!resp.ok) return json({ error: "ia", mensaje: mensajeErrorClaude(resp.status, datosIA) }, 502);
   if (datosIA.stop_reason === "max_tokens") return json({ error: "ia", mensaje: "La lista es demasiado larga para leerla de una vez; divídela en partes." }, 502);
   if (datosIA.stop_reason === "refusal") return json({ error: "ia", mensaje: "La IA no quiso procesar este archivo." }, 502);
   const texto = (datosIA.content || []).filter((b: any) => b && b.type === "text").map((b: any) => b.text).join("");

@@ -1430,6 +1430,136 @@
       img.src = dataUrl;
     });
   }
+  // PRISMAL MESH (22/dic/2026): «no voy a estar pagando una IA, quiero todo gratis» → Excel, CSV y PDF con texto se leen
+  // AQUÍ MISMO, sin IA y sin mandar los datos a nadie (pdf.js para el PDF; ExcelJS para el Excel). Solo una foto o un PDF
+  // escaneado (sin texto), o una lista que no se entendió, se manda a la IA gratuita (Gemini) por la función «ia-lista».
+  var pdfjsCargando = null;
+  function cargarPdfJs(){
+    if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if(pdfjsCargando) return pdfjsCargando;
+    pdfjsCargando = new Promise(function(ok, mal){
+      var sc = document.createElement("script");
+      sc.src = "vendor/pdfjs/pdf.min.js";
+      sc.onload = function(){
+        var lib = window.pdfjsLib;
+        if(!lib){ pdfjsCargando = null; mal(new Error("No se pudo cargar el lector de PDF.")); return; }
+        lib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
+        ok(lib);
+      };
+      sc.onerror = function(){ pdfjsCargando = null; mal(new Error("No se pudo cargar el lector de PDF.")); };
+      document.head.appendChild(sc);
+    });
+    return pdfjsCargando;
+  }
+  // Texto del PDF como filas de celdas (las palabras se juntan por renglón; un hueco grande separa columnas).
+  async function filasDePdf(buffer){
+    var lib = await cargarPdfJs();
+    var doc = await lib.getDocument({data: new Uint8Array(buffer)}).promise;
+    var filas = [], letras = 0;
+    for(var p = 1; p <= doc.numPages && p <= 40; p++){
+      var tc = await (await doc.getPage(p)).getTextContent();
+      var items = tc.items.filter(function(it){ return it.str && it.str.trim(); }).map(function(it){
+        return {t: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, h: Math.abs(it.transform[3]) || 10};
+      });
+      items.sort(function(a, b){ return b.y - a.y || a.x - b.x; });
+      var lineas = [];
+      items.forEach(function(it){
+        letras += it.t.replace(/\s/g, "").length;
+        var L = lineas.find(function(l){ return Math.abs(l.y - it.y) <= Math.max(2, it.h * 0.45); });
+        if(!L){ L = {y: it.y, items: []}; lineas.push(L); }
+        L.items.push(it);
+      });
+      lineas.sort(function(a, b){ return b.y - a.y; }).forEach(function(L){
+        L.items.sort(function(a, b){ return a.x - b.x; });
+        var celdas = [], act = null, finX = null;
+        L.items.forEach(function(it){
+          var hueco = finX === null ? 0 : it.x - finX;
+          if(act !== null && hueco > Math.max(8, it.h * 1.2)){ celdas.push(act); act = null; }
+          act = act === null ? it.t : act + (hueco > it.h * 0.12 && !/\s$/.test(act) && !/^\s/.test(it.t) ? " " : "") + it.t;
+          finX = it.x + it.w;
+        });
+        if(act !== null) celdas.push(act);
+        filas.push(celdas.map(function(c){ return c.replace(/\s+/g, " ").trim(); }).filter(Boolean));
+      });
+    }
+    return {filas: filas, letras: letras, paginas: doc.numPages};
+  }
+  async function filasDeExcel(archivo){
+    if(typeof ExcelJS === "undefined") throw new Error("No se pudo abrir el Excel en este equipo; guárdalo como PDF.");
+    var wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await leerArchivoComo(archivo, "buffer"));
+    var filas = [];
+    wb.eachSheet(function(hoja){
+      filas.push(["== Hoja: " + hoja.name]);
+      hoja.eachRow({includeEmpty: false}, function(fila){
+        var celdas = [];
+        fila.eachCell({includeEmpty: true}, function(c){ var t = c.text != null ? c.text : (c.value == null ? "" : String(c.value)); celdas.push(String(t).replace(/[\t\n\r]+/g, " ").trim()); });
+        if(celdas.some(Boolean)) filas.push(celdas);
+      });
+    });
+    return filas;
+  }
+  function filasDeCsv(texto){
+    var lineas = String(texto || "").split(/\r?\n/);
+    var sep = /\t/.test(texto) ? "\t" : (lineas.slice(0, 20).join("").split(";").length > lineas.slice(0, 20).join("").split(",").length ? ";" : ",");
+    return lineas.map(function(l){ return l.split(sep).map(function(c){ return c.replace(/^"|"$/g, "").trim(); }); }).filter(function(f){ return f.some(Boolean); });
+  }
+  var RX_NOMBRE = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'´`.\- ]+$/;
+  var RX_ENCABEZADO = /^(no\.?|num\.?|núm\.?|n[°º]|#|matr[ií]cula|nombre(s)?|nombre del alumno|nombre completo|alumno|alumnos|apellido(s)?|apellido paterno|apellido materno|paterno|materno|grupo|carrera|cuatrimestre|firma|observaciones|estatus|status|sexo|género|curp|correo|email|teléfono|calificaci[oó]n)$/i;
+  var RX_NO_NOMBRE = /^(m|f|h|activo|activa|regular|irregular|inscrito|inscrita|reinscrito|reinscrita|baja|si|sí|no|ok)$/i;
+  // Filas de celdas → {grupo, materia, alumnos:[{matricula, nombre}], avisos}. Una fila es alumno si trae un nombre (2+ palabras)
+  // y una matrícula (7-10 dígitos), o un número de lista después del encabezado de la tabla.
+  function analizarFilasLista(filas){
+    var alumnos = [], avisos = [], grupo = "", materia = "", porMat = {}, encabezado = false, bajas = [];
+    var texto = filas.map(function(f){ return f.join(" "); }).join("\n");
+    var mg = texto.match(/\bGRUPO\s*[:.]?\s*([0-9]{1,2})\s*[°º]?\s*[-\s]?\s*([A-Z])\b/i);
+    if(mg) grupo = mg[1] + mg[2].toUpperCase();
+    var mm = texto.match(/\b(?:ASIGNATURA|MATERIA)\s*[:.]\s*([^\n\t|]{3,80})/i);
+    if(mm) materia = mm[1].replace(/\s+(GRUPO|CUATRIMESTRE|PERIODO|DOCENTE|PROFESOR)\b.*$/i, "").trim();
+    filas.forEach(function(f){
+      var celdas = f.map(function(c){ return String(c == null ? "" : c).trim(); }).filter(Boolean);
+      if(!celdas.length) return;
+      if(celdas.some(function(c){ return /^(nombre|nombre del alumno|nombre completo|alumno|matr[ií]cula|apellido paterno)$/i.test(c); })){ encabezado = true; return; }
+      var mat = "", numLista = false, partes = [];
+      celdas.forEach(function(c, i){
+        if(!mat && /^\d{7,10}$/.test(c.replace(/\s/g, ""))){ mat = c.replace(/\s/g, ""); return; }
+        if(i === 0 && /^\d{1,3}[.)]?$/.test(c)){ numLista = true; return; }
+        // celda con número de lista y/o matrícula pegados al nombre (renglón de PDF sin columnas)
+        var m = c.match(/^(?:(\d{1,3})[.)]?\s+)?(?:(\d{7,10})\s+)?(.*?)(?:\s+(\d{7,10}))?$/);
+        if(m && (m[1] || m[2] || m[4])){
+          if(m[1] && i === 0) numLista = true;
+          if(!mat && (m[2] || m[4])) mat = m[2] || m[4];
+          c = (m[3] || "").trim();
+        }
+        if(c && RX_NOMBRE.test(c) && !RX_ENCABEZADO.test(c) && !RX_NO_NOMBRE.test(c) && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{2}/.test(c)) partes.push(c);
+      });
+      var nombre = partes.join(" ").replace(/\s+/g, " ").trim().toUpperCase();
+      if(nombre.split(" ").length < 2 || nombre.replace(/[^A-ZÁÉÍÓÚÜÑ]/g, "").length < 6) return;
+      if(!mat && !(encabezado && numLista)) return;
+      if(celdas.some(function(c){ return /^baja$/i.test(c); })){ bajas.push(nombre); return; }
+      if(mat && porMat[mat]){ avisos.push("La matrícula " + mat + " aparece dos veces (" + porMat[mat] + " y " + nombre + ")."); return; }
+      if(mat) porMat[mat] = nombre;
+      alumnos.push({matricula: mat, nombre: nombre});
+    });
+    var sinMat = alumnos.filter(function(a){ return !a.matricula; }).map(function(a){ return a.nombre; });
+    if(sinMat.length) avisos.push("Sin matrícula en la lista: " + sinMat.join(", ") + ".");
+    if(bajas.length) avisos.push("No se incluyeron por estar marcados como baja: " + bajas.join(", ") + ".");
+    if(alumnos.length && !grupo) avisos.push("No encontré el nombre del grupo en la lista: escríbelo abajo.");
+    return {ok: true, es_lista: alumnos.length > 0, grupo: grupo, materia: materia, alumnos: alumnos, avisos: avisos, fuente: "local"};
+  }
+  // Lectura local; devuelve null si hace falta la IA (foto, PDF escaneado o lista que no se entendió).
+  async function leerListaLocal(archivo){
+    var nombre = archivo.name || "lista", ext = (nombre.split(".").pop() || "").toLowerCase(), tipo = archivo.type || "";
+    if(ext === "pdf" || tipo === "application/pdf"){
+      var r = await filasDePdf(await leerArchivoComo(archivo, "buffer"));
+      if(r.letras < 40) return null;   // PDF escaneado (imagen): lo lee la IA
+      var a = analizarFilasLista(r.filas);
+      return a.alumnos.length ? a : null;
+    }
+    if(ext === "xlsx"){ var ax = analizarFilasLista(await filasDeExcel(archivo)); return ax.alumnos.length ? ax : null; }
+    if(ext === "csv" || ext === "txt" || /^text\//.test(tipo)){ var ac = analizarFilasLista(filasDeCsv(await leerArchivoComo(archivo, "texto"))); return ac.alumnos.length ? ac : null; }
+    return null;   // fotos
+  }
   async function cuerpoParaIA(archivo){
     var nombre = archivo.name || "lista", ext = (nombre.split(".").pop() || "").toLowerCase(), tipo = archivo.type || "";
     if(ext === "pdf" || tipo === "application/pdf"){
@@ -1442,19 +1572,8 @@
       return {tipo: "imagen", media_type: mt, datos: u.split(",")[1] || "", nombre_archivo: nombre};
     }
     if(ext === "xlsx"){
-      if(typeof ExcelJS === "undefined") throw new Error("No se pudo abrir el Excel en este equipo; guárdalo como PDF.");
-      var wb = new ExcelJS.Workbook();
-      await wb.xlsx.load(await leerArchivoComo(archivo, "buffer"));
-      var lineas = [];
-      wb.eachSheet(function(hoja){
-        lineas.push("== Hoja: " + hoja.name);
-        hoja.eachRow({includeEmpty: false}, function(fila){
-          var celdas = [];
-          fila.eachCell({includeEmpty: true}, function(c){ var t = c.text != null ? c.text : (c.value == null ? "" : String(c.value)); celdas.push(String(t).replace(/[\t\n\r]+/g, " ").trim()); });
-          if(celdas.some(Boolean)) lineas.push(celdas.join("\t"));
-        });
-      });
-      return {tipo: "texto", texto: lineas.join("\n"), nombre_archivo: nombre};
+      var filasX = await filasDeExcel(archivo);
+      return {tipo: "texto", texto: filasX.map(function(f){ return f.join("\t"); }).join("\n"), nombre_archivo: nombre};
     }
     if(ext === "csv" || ext === "txt" || /^text\//.test(tipo)){
       return {tipo: "texto", texto: String(await leerArchivoComo(archivo, "texto")), nombre_archivo: nombre};
@@ -1467,11 +1586,16 @@
     iaLista = {leyendo: true, archivo: archivo.name || "lista", error: "", codigo: "", res: null, filas: [], registrar: true};
     render();
     try {
-      if(!api || !api.funcion) throw new Error("Falta cargar supabase-asistencias.js.");
-      if(!navigator.onLine) throw new Error("Sin conexión: la IA necesita internet.");
-      var cuerpo = await cuerpoParaIA(archivo);
-      var r = await api.funcion("ia-lista", cuerpo);
-      if(r && r.sinSesion) throw new Error("Inicia sesión en «☁ Alumnos» (administrador) para usar la IA.");
+      var r = null;
+      try { r = await leerListaLocal(archivo); } catch(eLocal){ console.warn("[lista] lectura local:", eLocal); r = null; }
+      if(!r){
+        if(!api || !api.funcion) throw new Error("Falta cargar supabase-asistencias.js.");
+        if(!navigator.onLine) throw new Error("Sin conexión: esta lista (foto o PDF escaneado) la lee la IA y necesita internet.");
+        var cuerpo = await cuerpoParaIA(archivo);
+        r = await api.funcion("ia-lista", cuerpo);
+        if(r && r.sinSesion) throw new Error("Inicia sesión en «☁ Alumnos» (administrador) para usar la IA.");
+        r.fuente = "ia";
+      }
       iaLista.res = r;
       iaLista.grupo = r.grupo || "";
       iaLista.materia = r.materia || "";
@@ -1550,15 +1674,15 @@
   }
   function renderIaLista(){
     var L = iaLista;
-    var h = '<div class="card ia-card"><h2>Importar lista con IA</h2>';
-    h += '<p class="helptext" style="margin-top:0;">Sube la lista de la escuela (PDF, foto o Excel). La IA lee nombres y matrículas; tú revisas y con un botón se crea el grupo con sus alumnos y sus cuentas en Supabase. Necesita internet y tu sesión de administrador.</p>';
+    var h = '<div class="card ia-card"><h2>Importar lista de alumnos</h2>';
+    h += '<p class="helptext" style="margin-top:0;">Sube la lista de la escuela (Excel, PDF o foto) y se leen nombres y matrículas; tú revisas y con un botón se crea el grupo con sus alumnos y sus cuentas en Supabase. Gratis: el Excel y el PDF se leen aquí mismo; una foto o un PDF escaneado los lee la IA gratuita de Google (Gemini).</p>';
     h += '<button class="btn' + (L && L.res ? ' secondary' : '') + '" id="iaElegir"' + (L && L.leyendo ? ' disabled' : '') + '>' + (L && L.leyendo ? 'Leyendo…' : (L && L.res ? 'Leer otra lista' : 'Elegir lista (PDF, foto o Excel)')) + '</button>';
     h += '<input type="file" id="iaArchivo" accept=".pdf,.xlsx,.csv,.jpg,.jpeg,.png,.webp,image/*,application/pdf" style="display:none"' + (L && L.leyendo ? ' disabled' : '') + '>';
     if(!L) return h + '</div>';
-    if(L.leyendo) h += '<p class="helptext">Leyendo «' + esc(L.archivo) + '» con la IA… puede tardar unos segundos.</p>';
+    if(L.leyendo) h += '<p class="helptext">Leyendo «' + esc(L.archivo) + '»… puede tardar unos segundos.</p>';
     if(L.error){
       h += '<div class="exa-aviso error" style="margin-top:10px;">' + esc(L.error);
-      if(L.codigo === "falta_clave") h += '<br><br><b>Para activarla:</b> 1) crea una clave en la consola de Claude (platform.claude.com → API keys) y agrega saldo; 2) en Supabase abre tu proyecto → Edge Functions → Secrets → agrega <b>ANTHROPIC_API_KEY</b> con esa clave. No la pegues en ningún chat.';
+      if(L.codigo === "falta_clave") h += '<br><br><b>Para activar la IA gratuita (una vez):</b> 1) entra a <b>aistudio.google.com</b> con tu cuenta de Google → «Get API key» → crea una clave (gratis, sin tarjeta); 2) en Supabase abre tu proyecto → Edge Functions → Secrets → agrega <b>GEMINI_API_KEY</b> con esa clave. No la pegues en ningún chat. En el plan gratuito Google puede usar lo que se le manda para mejorar sus productos. Mientras tanto, usa la lista en Excel o en PDF (no escaneado): esas se leen sin IA.';
       h += '</div>';
     }
     if(L.res){
@@ -1567,7 +1691,7 @@
         return h + '</div>';
       }
       var marcados = L.filas.filter(function(f){ return f.incl; }).length, sinMat = L.filas.filter(function(f){ return f.incl && !f.matricula; }).length;
-      h += '<p class="helptext">«' + esc(L.archivo) + '»: ' + L.filas.length + ' alumno(s) leído(s). Revisa y corrige antes de guardar.</p>';
+      h += '<p class="helptext">«' + esc(L.archivo) + '»: ' + L.filas.length + ' alumno(s) leído(s) ' + (L.res.fuente === "ia" ? 'por la IA' : 'en este equipo, sin IA') + '. Revisa y corrige antes de guardar.</p>';
       if((L.res.avisos || []).length) h += '<div class="ia-avisos"><b>Revisa:</b><br>' + L.res.avisos.map(esc).join('<br>') + '</div>';
       h += '<div class="meta-fields" style="margin-top:10px;"><div class="field"><label for="iaGrupo">Grupo</label><input type="text" id="iaGrupo" value="' + esc(L.grupo) + '" placeholder="Ej. 5A" maxlength="31"></div>';
       h += '<div class="field"><label for="iaMateria">Materia</label><input type="text" id="iaMateria" value="' + esc(L.materia) + '" placeholder="Ej. Controladores Lógicos de Programación"></div></div>';
@@ -1601,6 +1725,14 @@
       {nombre: "Unidad 1", titulo: "Fundamentos de los Controladores Lógicos Programables (PLC)", desde: "2027-01-04", hasta: "2027-01-22"},
       {nombre: "Unidad 2", titulo: "Programación de los PLC", desde: "2027-01-25", hasta: "2027-03-05"},
       {nombre: "Unidad 3", titulo: "Aplicaciones PLCs en procesos industriales", desde: "2027-03-08", hasta: "2027-04-16"}
+    ]},
+    // PRISMAL MESH (22/dic/2026): programa oficial B-CDI-1 (2.° cuatrimestre, 6 h/semana, 90 h: 25 + 20 + 20 + 25).
+    // Mismo cuatrimestre que PLC (4/ene al 16/abr/2027, 15 semanas) repartido en semanas completas: 4 + 4 + 3 + 4.
+    {patron: /calculo diferencial/, materia: "CÁLCULO DIFERENCIAL", unidades: [
+      {nombre: "Unidad 1", titulo: "Funciones Matemáticas", desde: "2027-01-04", hasta: "2027-01-29"},
+      {nombre: "Unidad 2", titulo: "Límites y Continuidad", desde: "2027-02-01", hasta: "2027-02-26"},
+      {nombre: "Unidad 3", titulo: "La derivada", desde: "2027-03-01", hasta: "2027-03-19"},
+      {nombre: "Unidad 4", titulo: "Optimización", desde: "2027-03-22", hasta: "2027-04-16"}
     ]}
   ];
   function programaDeMateria(materia){
