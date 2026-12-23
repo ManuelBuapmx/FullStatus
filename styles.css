@@ -658,3 +658,23 @@ html.vista-celular .sello-ctrl{width:100%;justify-content:flex-end;}
 html.vista-celular .ia-fila{flex-wrap:wrap;}
 html.vista-celular .ia-fila .ia-nom{flex-basis:calc(100% - 70px);}
 html.vista-celular .ia-fila .ia-mat{flex:1 1 100%;width:auto;margin-left:58px;}
+
+/* PRISMAL MESH (22/dic/2026): Grupos → Materias (solo consulta) */
+.mat-lista{margin-top:10px;border-top:1px solid var(--line);}
+.mat-item{border-bottom:1px solid var(--line);}
+.mat-cabeza{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;width:100%;padding:12px 2px;
+  background:none;border:none;text-align:left;font:inherit;color:inherit;cursor:pointer;}
+.mat-cabeza:focus-visible{outline:2px solid var(--ink-soft);outline-offset:2px;}
+.mat-nombre{font-weight:700;}
+.mat-nombre::before{content:"▸";display:inline-block;width:1.1em;text-indent:0;color:var(--ink-soft);}
+.mat-item.abierta .mat-nombre::before{content:"▾";}
+.mat-nombre{padding-left:1.1em;text-indent:-1.1em;}
+.mat-cabeza .mat-nombre{flex:1 1 auto;}
+.mat-resumen{color:var(--ink-soft);font-size:.9rem;white-space:nowrap;}
+.mat-etiqueta{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);font-size:.8rem;color:var(--ink);}
+.mat-alerta{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:4px;border-radius:50%;background:#fdba74;color:#7c2d12;font-weight:700;font-size:.78rem;}
+.mat-detalle{padding:0 2px 14px 1.2em;}
+.mat-detalle h4{margin:8px 0 4px;font-size:.92rem;}
+.mat-unidades,.mat-grupos{margin:0 0 6px;padding-left:1.3em;}
+.mat-unidades li,.mat-grupos li{margin:3px 0;}
+html.vista-celular .mat-resumen{white-space:normal;}

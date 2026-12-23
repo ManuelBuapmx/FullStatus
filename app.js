@@ -814,6 +814,7 @@
       html += '<button class="btn secondary" id="btnAgregarVarios">Agregar todos</button>';
       html += "</div>";
     }
+    html += htmlMaterias();
     html += htmlCicloEscolar();
     return html;
   }
@@ -5004,6 +5005,117 @@
     else if(d.estado === "error") h += '<span class="helptext" style="color:#b91c1c;"> ' + esc(d.msg || "No se pudo guardar en Drive.") + '</span>';
     return h + '</div>';
   }
+  // =========================================================
+  // MATERIAS (PRISMAL MESH, 22/dic/2026): «¿cómo le hago para revisar las materias en la app de admin?»
+  // Pestaña Grupos → «Materias» (Windows y APK), solo para consultar. Junta tres fuentes:
+  //  - Supabase `materia_unidades`: las materias dadas de alta y cuántas unidades tiene cada una (las que ofrecen los
+  //    exámenes y la app del alumno).
+  //  - PROGRAMAS_MATERIA: el programa oficial cargado en la app (unidades con título y fechas que recibe un grupo nuevo).
+  //  - Los grupos de este equipo con esa materia y sus unidades.
+  // Avisa si una materia de un grupo no está dada de alta en Supabase o si el número de unidades no coincide.
+  // No crea grupos: eso se hace después de cerrar el ciclo (el cierre quita todos los grupos del equipo).
+  // =========================================================
+  var materiasUI = {abierta: false, cargando: false, lista: null, error: "", ver: {}};
+  async function cargarMaterias(){
+    var api = window.FullStatusSupabase;
+    materiasUI.cargando = true; materiasUI.error = ""; render();
+    try{
+      if(!api || !api.rest) throw new Error("Falta cargar supabase-asistencias.js.");
+      if(!navigator.onLine) throw new Error("Sin conexión: se muestran solo los programas y los grupos de este equipo.");
+      var r = await api.rest("materia_unidades?select=materia,nombre,unidades&order=nombre.asc");
+      if(r && r.sinSesion){ materiasUI.lista = null; materiasUI.error = "sinSesion"; }
+      else materiasUI.lista = Array.isArray(r) ? r : [];
+    }catch(e){ materiasUI.lista = null; materiasUI.error = (e && e.message) || String(e); }
+    materiasUI.cargando = false; render();
+  }
+  function materiasParaRevisar(){
+    var lista = [], porClave = {};
+    function entrada(nombre){
+      var prog = programaDeMateria(nombre), k = prog ? "programa:" + PROGRAMAS_MATERIA.indexOf(prog) : claveTexto(nombre);
+      if(!k) return null;
+      if(!porClave[k]){ porClave[k] = {clave: k, nombre: prog ? prog.materia : String(nombre).trim(), unidades: null, supa: false, programa: prog, grupos: []}; lista.push(porClave[k]); }
+      return porClave[k];
+    }
+    (materiasUI.lista || []).forEach(function(m){
+      var e = entrada(m.nombre || m.materia); if(!e) return;
+      e.supa = true; e.unidades = Number(m.unidades) || null;
+      if(!e.programa && m.nombre) e.nombre = m.nombre;
+    });
+    PROGRAMAS_MATERIA.forEach(function(p){ entrada(p.materia); });
+    state.grupos.forEach(function(g){ if(String(g.materia || "").trim()){ var e = entrada(g.materia); if(e) e.grupos.push(g); } });
+    lista.sort(function(a, b){
+      if(!!a.programa !== !!b.programa) return a.programa ? -1 : 1;   // primero las que tienen programa oficial
+      return claveTexto(a.nombre) < claveTexto(b.nombre) ? -1 : 1;
+    });
+    return lista;
+  }
+  function htmlMaterias(){
+    var h = '<div class="card" id="cardMaterias"><h2>Materias</h2>';
+    h += '<p class="helptext" style="margin-top:0;">Las materias dadas de alta, sus unidades y fechas del programa, y qué grupos las llevan.</p>';
+    if(!materiasUI.abierta) return h + '<div class="row"><button class="btn secondary" id="btnMateriasVer">Revisar materias</button></div></div>';
+    h += '<div class="row"><button class="btn secondary" id="btnMateriasOcultar">Ocultar materias</button>' +
+         '<button class="btn secondary" id="btnMateriasRecargar"' + (materiasUI.cargando ? ' disabled' : '') + '>Volver a cargar</button></div>';
+    if(materiasUI.cargando) h += '<p class="helptext">Cargando las materias de Supabase…</p>';
+    if(materiasUI.error === "sinSesion") h += '<div class="ia-avisos">Inicia sesión en ☁ Alumnos (administrador) para ver también las materias dadas de alta en Supabase. Mientras, se muestran los programas y los grupos de este equipo.</div>';
+    else if(materiasUI.error) h += '<div class="ia-avisos">' + esc(materiasUI.error) + '</div>';
+    var hayNube = Array.isArray(materiasUI.lista);
+    var lista = materiasParaRevisar();
+    if(!lista.length) return h + '<p class="empty" style="padding:6px 0;">Todavía no hay materias.</p></div>';
+    h += '<div class="mat-lista">';
+    lista.forEach(function(m){
+      var abierta = !!materiasUI.ver[m.clave], nProg = m.programa ? m.programa.unidades.length : 0;
+      var nUn = m.programa ? nProg : (m.unidades || 0);
+      var resumen = [];
+      if(nUn) resumen.push(nUn + (nUn === 1 ? ' unidad' : ' unidades'));
+      resumen.push(m.grupos.length ? m.grupos.length + (m.grupos.length === 1 ? ' grupo' : ' grupos') : 'sin grupos');
+      var avisos = [];
+      if(hayNube && !m.supa) avisos.push('No está dada de alta en Supabase: los exámenes y la app del alumno no la ofrecen.');
+      if(m.supa && m.programa && m.unidades && m.unidades !== nProg) avisos.push('En Supabase tiene ' + m.unidades + ' unidades y el programa tiene ' + nProg + '.');
+      h += '<div class="mat-item' + (abierta ? ' abierta' : '') + '">';
+      h += '<button class="mat-cabeza" data-materia-ver="' + esc(m.clave) + '" aria-expanded="' + (abierta ? 'true' : 'false') + '">' +
+           '<span class="mat-nombre">' + esc(m.nombre) + '</span>' +
+           '<span class="mat-resumen">' + (m.programa ? '<span class="mat-etiqueta">Programa oficial</span>' : '') + esc(resumen.join(' · ')) + (avisos.length ? ' <span class="mat-alerta" title="Revisar">!</span>' : '') + '</span></button>';
+      if(abierta){
+        h += '<div class="mat-detalle">';
+        if(m.programa){
+          h += '<h4>Unidades del programa</h4><ol class="mat-unidades">';
+          m.programa.unidades.forEach(function(u){
+            h += '<li><b>' + esc(u.titulo || u.nombre) + '</b> <span class="helptext">' + displayFecha(u.desde) + ' al ' + displayFecha(u.hasta) + '</span></li>';
+          });
+          h += '</ol><p class="helptext">Un grupo nuevo con esta materia recibe estas unidades solo. Las fechas se cambian en cada grupo: Historial → Unidades y periodos.</p>';
+          if(/controladores/.test(claveTexto(m.nombre))) h += '<p class="helptext">Pasar lista con sellos por clase y estaciones.</p>';
+        } else {
+          h += '<p class="helptext" style="margin-top:0;">' + (m.unidades ? m.unidades + (m.unidades === 1 ? ' unidad' : ' unidades') + ' en Supabase. ' : '') +
+               'Sin programa cargado: las unidades y sus fechas se ponen en cada grupo (Historial → Unidades y periodos).</p>';
+        }
+        h += '<h4>Grupos</h4>';
+        if(!m.grupos.length) h += '<p class="helptext" style="margin-top:0;">Ningún grupo de este equipo la lleva todavía.</p>';
+        else {
+          h += '<ul class="mat-grupos">';
+          m.grupos.forEach(function(g){
+            var un = (g.unidades || []).length;
+            h += '<li><b>' + esc(g.nombre) + '</b> <span class="helptext">' + (g.estudiantes || []).length + ' alumno(s) · ' + un + (un === 1 ? ' unidad' : ' unidades') + '</span></li>';
+          });
+          h += '</ul>';
+        }
+        if(avisos.length) h += '<div class="ia-avisos">' + avisos.map(esc).join('<br>') + '</div>';
+        h += '</div>';
+      }
+      h += '</div>';
+    });
+    return h + '</div></div>';
+  }
+  function attachMaterias(){
+    function en(id, fn){ var el = document.getElementById(id); if(el) el.addEventListener("click", fn); }
+    en("btnMateriasVer", function(){ materiasUI.abierta = true; if(materiasUI.lista === null && !materiasUI.cargando) cargarMaterias(); else render(); });
+    en("btnMateriasOcultar", function(){ materiasUI.abierta = false; render(); });
+    en("btnMateriasRecargar", function(){ cargarMaterias(); });
+    document.querySelectorAll("[data-materia-ver]").forEach(function(b){
+      b.addEventListener("click", function(){ var k = b.getAttribute("data-materia-ver"); materiasUI.ver[k] = !materiasUI.ver[k]; render(); });
+    });
+  }
+  window.addEventListener("fullstatus-sesion-iniciada", function(){ if(materiasUI.abierta) cargarMaterias(); });
+
   function htmlCicloEscolar(){
     var h = '<div class="card" id="cardCiclo"><h2>Ciclo escolar</h2>';
     var c = leerCicloLocal();
@@ -5136,6 +5248,7 @@
   // =========================================================
   function attachHandlers(){
     attachCiclo();
+    attachMaterias();
     // Calificaciones
     var selUnidadCalif = document.getElementById("selUnidadCalif");
     if(selUnidadCalif) selUnidadCalif.addEventListener("change", function(){ calUnidad = selUnidadCalif.value; calEtapa = "ordinario"; render(); });

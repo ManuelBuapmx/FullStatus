@@ -167,6 +167,15 @@ Primera tarea con IA (elegida por el profesor el 21/dic/2026). Grupos → **«Im
 - **Clave gratuita:** se crea en **aistudio.google.com → «Get API key»** (cuenta de Google, sin tarjeta) y vive solo en Supabase → Edge Functions → Secrets como **`GEMINI_API_KEY`**. Nunca va en la app ni en un chat. Sin clave, Excel y PDF con texto funcionan igual y la pantalla explica cómo activarla para fotos. **Privacidad:** en el plan gratuito Google puede usar lo que se le manda para mejorar sus productos; por eso solo las fotos y los escaneos salen del equipo. El plan gratuito tiene límite de solicitudes por minuto y por día; si se acaba, la pantalla lo dice.
 - **Claude (opcional, de pago):** si algún día se guarda `ANTHROPIC_API_KEY` y **no** hay `GEMINI_API_KEY`, la función usa Claude Sonnet 5.5 con salida JSON fija. Con la clave de Gemini puesta, Claude nunca se usa.
 
+## Materias (revisar)
+
+Grupos → **«Materias»** → «Revisar materias», en Windows y en el APK. Es solo de consulta.
+
+- **Qué muestra:** cada materia con su número de unidades y cuántos grupos la llevan; al tocarla, las unidades del programa con título y fechas (lo que recibe un grupo nuevo de esa materia) y los grupos de este equipo con sus alumnos y unidades. Primero van las que tienen **programa oficial** (`PROGRAMAS_MATERIA`: PLC y Cálculo Diferencial), después las demás por nombre.
+- **De dónde sale:** Supabase `materia_unidades` (con la sesión de administrador de ☁ Alumnos; son las materias que ofrecen los exámenes y la app del alumno), los programas cargados en la app y los grupos del equipo. Sin sesión o sin internet muestra los programas y los grupos, y lo dice.
+- **Avisos (!):** una materia de un grupo que no está dada de alta en Supabase, o un número de unidades en Supabase distinto al del programa.
+- No crea grupos: los grupos del ciclo nuevo se cargan después de cerrar el ciclo (el cierre quita todos los grupos del equipo), con «Importar lista de alumnos» o «Crear un grupo manualmente».
+
 ## Sellos por clase y estaciones (PLC)
 
 Para Controladores Lógicos de Programación (E-CLP-2, Mecatrónica 5.°, desde el 4/ene/2027): un entregable por clase, registrado al momento y sin papel. Mismo `app.js` en Windows y en el APK.
@@ -237,6 +246,11 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-22 19:45 (México) — Grupos → Materias para revisar las materias (Windows y APK)
+- **Pedido:** «¿Cómo le hago para revisar las materias en la app de admin?» Las materias solo se veían dentro de un grupo, y todavía no hay grupos de PLC ni de Cálculo.
+- **App:** tarjeta «Materias» en Grupos (`htmlMaterias`, `materiasParaRevisar`, `cargarMaterias`, `attachMaterias`; estilos `.mat-*`). Lee `materia_unidades` con `FullStatusSupabase.rest`. No cambia nada en Supabase.
+- **Probado** (Windows 1366 px, APK 390 px y la carpeta del APK): las 7 materias de Supabase más una de un grupo que no está dada de alta (con aviso), Cálculo y PLC primero con sus unidades y fechas, Inglés IX con su grupo, sin sesión → aviso y solo programas y grupos, ocultar.
 
 ### 2026-12-22 19:30 (México) — El cierre del ciclo ya no deja revivir grupos viejos (Supabase)
 - **Pedido:** «¿Y ahora para cerrar el cuatrimestre y revisar el nuevo?» → antes de cerrar se revisó el caso del otro equipo (Windows/APK).
