@@ -238,6 +238,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-22 19:30 (México) — El cierre del ciclo ya no deja revivir grupos viejos (Supabase)
+- **Pedido:** «¿Y ahora para cerrar el cuatrimestre y revisar el nuevo?» → antes de cerrar se revisó el caso del otro equipo (Windows/APK).
+- **Supabase:** migración `admin_sync_no_revive_grupos_de_ciclo_cerrado`. `admin_sync_guardar` rechaza (`ciclo_cerrado`) subir de nuevo un grupo que `admin_sync_borrar_todo` quitó al cerrar el ciclo. Antes, si el otro equipo tenía cambios sin sincronizar de un grupo viejo, lo volvía a subir y reaparecía en el equipo que ya estaba limpio. Ese grupo se queda solo en ese equipo hasta «Guardar copia y limpiar este equipo». Los grupos nuevos entran normal.
+- **Probado** en transacción revertida con datos reales: subida normal antes del cierre → entra; después del cierre, el grupo viejo (aun con la versión del borrado) → rechazado y sigue borrado; grupo nuevo → entra.
+
 ### 2026-12-22 17:40 (México) — Importar listas gratis y Cálculo Diferencial con sus 4 unidades (Supabase, Windows y APK)
 - **Pedido:** «no voy a estar pagando una IA, quiero todo gratis» y «Quiero IA pero IA gratis»; después mandó los programas oficiales de PLC (ya dado de alta) y de **Cálculo Diferencial (B-CDI-1)**.
 - **App:** Excel, CSV y PDF con texto se leen en el propio equipo, sin IA (`leerListaLocal`, `analizarFilasLista`, pdf.js 3.11 en `vendor/pdfjs/`); solo fotos y PDF escaneados van a la IA. La tarjeta se llama «Importar lista de alumnos» y dice si se leyó en el equipo o con la IA. Cálculo Diferencial en `PROGRAMAS_MATERIA` con sus 4 unidades.
