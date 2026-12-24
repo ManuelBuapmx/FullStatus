@@ -247,6 +247,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-24 13:50 (México) — Arreglo: «DELETE requires a WHERE clause» al cerrar el ciclo (Supabase)
+- **Qué pasó:** al tocar «Cerrar el ciclo» en el APK salió «DELETE requires a WHERE clause» y no se cerró nada (la función es una sola transacción). Las llamadas de la app pasan por el rol `authenticator` de Supabase, que carga `safeupdate`: rechaza `DELETE`/`UPDATE` sin `WHERE`, aunque estén dentro de una función. En las pruebas por SQL directo eso no aplica, por eso no se vio antes.
+- **Arreglo:** migración `cerrar_ciclo_delete_con_where`: los 11 `delete from public.<tabla>` del paso 4 de `cerrar_ciclo` llevan `where true`. Nada más cambia. Se revisaron todas las funciones de `public` y los triggers de las tablas que se limpian: ninguna otra tiene `DELETE`/`UPDATE` sin `WHERE`.
+- **Probado** en transacción revertida con los datos reales: el cierre completo tarda 0.75 s (el límite del rol `authenticated` es 8 s), archiva todo (2,691 asistencias, 372 calificaciones por unidad, 169 resultados, 148 alumnos…), desactiva 9 exámenes y 146 alumnos, y al revertir todo queda igual (0 ciclos, 9 exámenes activos, 148 alumnos activos). No hace falta APK nuevo.
+
 ### 2026-12-22 19:45 (México) — Grupos → Materias para revisar las materias (Windows y APK)
 - **Pedido:** «¿Cómo le hago para revisar las materias en la app de admin?» Las materias solo se veían dentro de un grupo, y todavía no hay grupos de PLC ni de Cálculo.
 - **App:** tarjeta «Materias» en Grupos (`htmlMaterias`, `materiasParaRevisar`, `cargarMaterias`, `attachMaterias`; estilos `.mat-*`). Lee `materia_unidades` con `FullStatusSupabase.rest`. No cambia nada en Supabase.
