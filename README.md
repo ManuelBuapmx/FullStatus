@@ -247,6 +247,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-24 14:00 (México) — APK: sin botón de Google Drive en «Ciclos anteriores»
+- **Qué pasó:** ya cerrado el ciclo «Septiembre–Diciembre 2026» (24/dic, 13:47), en el APK «Guardar copia en Drive» abrió Google y salió «Acceso bloqueado: error de autorización · Error 400: origin_mismatch». El APK no tiene Google Drive: Google no deja iniciar sesión dentro de una app de celular (por eso todo lo de Drive ya estaba oculto en el APK; este botón se había quedado).
+- **App:** en el APK, «Ciclos anteriores» muestra en su lugar «La copia ya quedó guardada en Supabase… usa "Guardar copia en Drive" en la app de Windows». `iniciarGoogleDrive` y `guardarCicloEnDrive` no hacen nada en el APK (solo avisan), por si algún otro botón de Drive llegara a quedar visible. Windows igual que antes.
+- **Probado:** Windows → el botón sigue y abre Google; carpeta del APK a 390 px → sin botón, con la nota.
+
 ### 2026-12-24 13:50 (México) — Arreglo: «DELETE requires a WHERE clause» al cerrar el ciclo (Supabase)
 - **Qué pasó:** al tocar «Cerrar el ciclo» en el APK salió «DELETE requires a WHERE clause» y no se cerró nada (la función es una sola transacción). Las llamadas de la app pasan por el rol `authenticator` de Supabase, que carga `safeupdate`: rechaza `DELETE`/`UPDATE` sin `WHERE`, aunque estén dentro de una función. En las pruebas por SQL directo eso no aplica, por eso no se vio antes.
 - **Arreglo:** migración `cerrar_ciclo_delete_con_where`: los 11 `delete from public.<tabla>` del paso 4 de `cerrar_ciclo` llevan `where true`. Nada más cambia. Se revisaron todas las funciones de `public` y los triggers de las tablas que se limpian: ninguna otra tiene `DELETE`/`UPDATE` sin `WHERE`.

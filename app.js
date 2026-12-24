@@ -2305,6 +2305,7 @@
   // asegura (con reintentos) de que la librería de Google esté cargada; así
   // un corte de red momentáneo ya no deja el botón inutilizado para siempre.
   function iniciarGoogleDrive(action){
+    if(ES_APK){ showToast("En el celular no hay Google Drive: eso se hace desde la app de Windows."); return; }   // red de seguridad (24/dic/2026)
     if(location.protocol === "file:"){
       showToast("Abre FullStatus desde http://localhost para iniciar sesión con Google.");
       return;
@@ -4891,6 +4892,7 @@
   }
   // Copia del ciclo en Drive: un JSON con todo lo guardado (descargar_ciclo), junto al Excel de la escuela si se puede.
   async function guardarCicloEnDrive(id, nombre){
+    if(ES_APK){ showToast("La copia en Drive se guarda desde la app de Windows."); return; }
     var api = window.FullStatusSupabase;
     cicloUI.drive[id] = {estado: "preparando"};
     render();
@@ -4994,6 +4996,10 @@
     return h;
   }
   function htmlBotonDrive(id, nombre){
+    // PRISMAL MESH (24/dic/2026): en el APK no hay Google Drive (Google no deja iniciar sesión dentro de una app de
+    // celular: salía «Acceso bloqueado… Error 400: origin_mismatch»). La copia del ciclo ya está en Supabase; la copia
+    // extra en Drive se guarda desde la app de Windows.
+    if(ES_APK) return '<div class="ciclo-drive"><span class="helptext">La copia ya quedó guardada en Supabase. Para guardar otra en tu Google Drive, usa «Guardar copia en Drive» en la app de Windows.</span></div>';
     var d = cicloUI.drive[id] || {}, h = '<div class="ciclo-drive">';
     var ocupado = d.estado === "preparando" || d.estado === "subiendo";
     h += '<button class="btn secondary" data-ciclo-drive="' + esc(String(id)) + '" data-ciclo-nombre="' + esc(nombre) + '"' + (ocupado ? ' disabled' : '') + '>' +
