@@ -617,7 +617,35 @@
     showToast._h = setTimeout(function(){ t.classList.remove("show"); }, ms || 2600);
   }
 
-  function setTab(tab){
+  // PRISMAL MESH (25/dic/2026): BOTÓN ATRÁS DEL CELULAR (APK). Antes cerraba la app desde cualquier pestaña. Ahora,
+  // en orden: cierra la ventana que esté abierta (como «Cancelar»), regresa a la pestaña anterior y, si ya estás en
+  // «Pasar lista» sin nada que regresar, cierra la app como antes. Usa el plugin oficial @capacitor/app del proyecto
+  // FullStatus-Admin-Android por medio del puente que Capacitor inyecta (window.Capacitor.addListener / nativePromise).
+  // En Windows no se usa.
+  var pilaTabs = [];
+  function atrasApk(){
+    var modales = document.querySelectorAll(".modal-fondo");
+    if(modales.length){
+      var m = modales[modales.length - 1], b = m.querySelector("#modalCancelar, .modal-x");
+      if(b) b.click(); else m.remove();
+      return true;
+    }
+    var previa = pilaTabs.pop();
+    if(!previa && currentTab !== "pasar") previa = "pasar";
+    if(!previa) return false;
+    setTab(previa, true);
+    return true;
+  }
+  if(ES_APK && window.Capacitor && typeof window.Capacitor.addListener === "function"){
+    try {
+      window.Capacitor.addListener("App", "backButton", function(){
+        if(!atrasApk() && typeof window.Capacitor.nativePromise === "function") window.Capacitor.nativePromise("App", "exitApp", {});
+      });
+    } catch(e){ /* sin el plugin, Atrás se comporta como antes */ }
+  }
+
+  function setTab(tab, desdeAtras){
+    if(!desdeAtras && currentTab && tab !== currentTab){ pilaTabs.push(currentTab); if(pilaTabs.length > 12) pilaTabs.shift(); }
     // Vista de celular: la barra de pestañas está abajo; al cambiar de pestaña se empieza desde arriba.
     if(tab !== currentTab && document.documentElement.classList.contains("vista-celular")) window.scrollTo(0, 0);
     currentTab = tab;
@@ -699,7 +727,7 @@
   // Sin grupos en este equipo. En el celular los grupos llegan solos de Windows (sincronización entre equipos).
   function htmlSinGrupos(){
     var html = '<div class="card"><p class="empty" style="padding-bottom:6px;">Primero crea o importa un grupo en la pestaña "Grupos".</p>';
-    if(!ES_WINDOWS) html += '<p class="helptext" style="margin-top:0;">¿Ya tienes tus grupos en la app de Windows? Inicia sesión en «☁ Alumnos» y se traen solos (la app de Windows debe estar actualizada y haberse abierto con sesión).</p><p id="syncEstadoTxt" class="helptext" style="font-weight:600;">' + esc(textoSync()) + '</p>';
+    if(!ES_WINDOWS) html += '<p class="helptext" style="margin-top:0;">¿Tus grupos están en la app de Windows? Inicia sesión en «☁ Alumnos» y llegan solos.</p><p id="syncEstadoTxt" class="helptext" style="font-weight:600;">' + esc(textoSync()) + '</p>';
     return html + '</div>';
   }
   function renderGrupos(){
@@ -711,11 +739,11 @@
     // APK de Admin: Google no permite su inicio de sesión dentro de la app, así que el Excel de Drive se maneja desde
     // Windows; aquí los grupos llegan (y regresan) por la sincronización entre equipos.
     if(ES_APK){
-      html += '<div class="card"><h2>Grupos institucionales</h2><p class="helptext" style="margin-top:0;">En el celular tus grupos llegan de la app de Windows y lo que cambies aquí regresa a Windows, que lo sube al Excel de Drive. Para cargar grupos nuevos del Excel usa la app de Windows.</p></div>';
+      html += '<div class="card"><h2>Grupos institucionales</h2><p class="helptext" style="margin-top:0;">Tus grupos llegan de la app de Windows y lo que cambies aquí regresa allá. Los grupos nuevos del Excel se cargan desde Windows.</p></div>';
     } else {
     html += '<div class="card">';
     html += "<h2>Grupos institucionales</h2>";
-    html += '<p class="helptext" style="margin-top:0;">El archivo se carga una vez y queda disponible en este dispositivo. Sin conexión, tus cambios se guardan localmente y se sincronizan al volver internet.</p>';
+    html += '<p class="helptext" style="margin-top:0;">Se guarda en este equipo. Sin internet, tus cambios se suben solos después.</p>';
     html += '<button class="btn" id="btnCargarGoogle">Cargar archivo institucional desde Drive</button>';
     html += '<span id="cargarGoogleEstado" class="helptext" style="margin-left:10px;"></span>';
     html += '<div style="margin-top:10px;"><button class="btn secondary" id="btnAgregarNuevosDrive">Agregar grupos nuevos del Excel</button></div>';
@@ -744,7 +772,7 @@
         html += '<div class="field"><label for="inputOtraMateria">Agregar otra materia a este grupo</label><input type="text" id="inputOtraMateria" placeholder="Ej. Inglés VII"></div>';
         html += '<div class="field" style="align-self:flex-end;"><button class="btn secondary" id="btnOtraMateria">Agregar materia</button></div>';
         html += "</div>";
-        html += '<p class="helptext" style="margin-top:4px;">Copia a los alumnos de «'+esc(g.grupoBase || g.nombre)+'» en una entrada nueva con sus propias asistencias, unidades y calificaciones. Se publica en Supabase como el mismo grupo.</p>';
+        html += '<p class="helptext" style="margin-top:4px;">Copia a los alumnos de «'+esc(g.grupoBase || g.nombre)+'» a otra materia, con su propia lista y calificaciones.</p>';
       }
     }
     html += "</div>";
@@ -1311,10 +1339,11 @@
     html += '<button class="btn secondary" id="btnLimpiarFiltro">Quitar filtro</button>';
     html += "</div>";
     html += '<div class="hist-legend"><span><b class="legend-P">1</b> Asistencia</span><span><b class="legend-A">0</b> Falta</span><span><b class="legend-R">2</b> Retardo</span><span><b class="legend-J">J</b> Falta justificada</span></div>';
-    html += '<p class="helptext hist-rule">Cada 3 retardos de un alumno equivalen a 1 falta y 2 asistencias; con 1 o 2 retardos siguen contando como asistencias. La falta justificada ("J") cuenta como asistencia. Toca una falta ("0") en la tabla para marcarla como justificada.</p>';
+    // Rediseño (25/dic/2026): reglas en una línea cada una (antes, párrafos completos).
+    html += '<p class="helptext hist-rule">3 retardos = 1 falta. La justificada («J») cuenta como asistencia: toca una falta («0») en la tabla para justificarla.</p>';
     html += '<p class="helptext hist-rule">'+(umbralRem !== null
-      ? '<b>Remedial por faltas:</b> este grupo tiene '+unidades.length+' unidades, así que va a remedial quien llegue a <b>'+umbralRem+' faltas o más</b> en todo el registro (2 unidades: 5; 3 unidades: 4; 4 unidades: 3). Se cuentan las faltas sin justificar y 1 por cada 3 retardos.'
-      : '<b>Remedial por faltas:</b> define 2, 3 o 4 unidades del grupo en "Unidades y periodos" (más abajo) para marcar a quien le toca remedial (2 unidades: 5 faltas; 3: 4; 4: 3).')+'</p>';
+      ? '<b>Remedial por faltas:</b> desde <b>'+umbralRem+' faltas</b> en todo el registro (con '+unidades.length+' unidades).'
+      : '<b>Remedial por faltas:</b> pon 2, 3 o 4 unidades en «Unidades y periodos» (abajo) para calcularlo.')+'</p>';
 
     if(fechas.length === 0 || g.estudiantes.length === 0){
       html += '<p class="empty">Todavía no hay registros de asistencia'+(fechas.length===0?" en este rango de fechas":"")+'.</p></div>';
@@ -3855,7 +3884,7 @@
   function textoExamenesAuto(r, puntos){
     if(r.estado === "ok"){
       if(r.sinMateria) return "Este grupo no tiene materia, así que no se pueden relacionar los exámenes.";
-      var t = "Exámen automático: " + r.rellenadas + " calificación(es) tomada(s) del examen ordinario (valen " + puntos + " pts)";
+      var t = "Examen automático: " + r.rellenadas + " calificación(es) tomada(s) del examen ordinario (valen " + puntos + " pts)";
       t += " · " + r.sinResultado + " sin examen de esta unidad";
       if(r.manuales) t += " · " + r.manuales + " capturada(s) a mano (no se tocan)";
       t += ".";
@@ -3863,7 +3892,7 @@
         t += " ⚠ No se pudieron leer las matrículas (" + (r.matMsg || r.matriculas) + "): se relaciona solo por nombre.";
       if(r.sinRelacionar && r.sinRelacionar.length){
         t += " ⚠ " + r.sinRelacionar.length + " examen(es) terminado(s) sin relacionar con ningún alumno de la lista: "
-          + r.sinRelacionar.map(function(x){ return x.nombre + (x.matricula ? " (" + x.matricula + ")" : "") + " " + x.correctas + "/" + x.total; }).join("; ")
+          + r.sinRelacionar.map(function(x){ return (x.nombre || "Sin nombre") + (x.matricula ? " (" + x.matricula + ")" : "") + " " + x.correctas + "/" + x.total; }).join("; ")
           + ". Revisa que su nombre o matrícula coincida con la lista.";
       }
       if(r.manualesDif && r.manualesDif.length){
@@ -4202,7 +4231,7 @@
     var unidades = unidadesDelGrupo(g);
     var unidad = unidadCalifActual(g);
     var html = '<div class="card compacta">';
-    html += '<div class="hist-head"><div><div class="eyebrow">Calificaciones</div><h2>'+esc(g.nombre)+'</h2></div></div>';
+    html += '<div class="hist-head"><div><div class="eyebrow">Calificaciones</div><h2>Calificaciones de '+esc(g.nombre)+'</h2></div></div>';
     if(!unidad){
       return html + '<p class="empty">Este grupo no tiene unidades. Defínelas en "Historial y exportar" → "Unidades y periodos" para capturar calificaciones.</p></div>';
     }
@@ -4281,7 +4310,7 @@
     html += '<span><b style="background:'+CALIF_COLORES.examen+';color:#000;width:auto;padding:0 10px;border-radius:12px;">Saber '+r.modelo.pesos.saber+'%</b> Exámen ('+r.puntos.examen+' pts)</span>';
     html += '<span><b style="background:'+CALIF_COLORES.asist+';color:#000;width:auto;padding:0 10px;border-radius:12px;">Ser '+r.modelo.pesos.ser+'%</b> Asistencias ('+r.puntos.asist+' pto) + Participación ('+r.puntos.partic+' pto)</span>';
     html += '</div>';
-    html += '<p class="helptext hist-rule">El extra suma o resta puntos directos y el total máximo es 10. La asistencia se calcula sola desde el historial.</p>';
+    html += '<p class="helptext hist-rule">El extra suma o resta puntos (máximo 10 en total). La asistencia se calcula sola.</p>';
     html += '<p class="helptext" style="margin-top:4px;">'+esc(textoExamenesAuto(autoRes, r.puntos.examen))+' <button class="link-sutil" id="btnActualizarExamenes">Actualizar exámenes</button></p>';
     }
     html += '</div>';
@@ -6759,22 +6788,24 @@
       var destino = esCelular() ? cab : (cab.querySelector(".conn") || cab);
       if(b.parentNode !== destino) destino.appendChild(b);
     }
+    // Textos de ayuda largos: 2 renglones y «ver más». Desde el 25/dic/2026 también en Windows (rediseño: menos texto a la vista).
     function marcarTextosLargos(){
+      var limite = esCelular() ? 170 : 240;
       document.querySelectorAll("#panelContent .helptext:not([data-ht])").forEach(function(p){
         p.setAttribute("data-ht", "1");
-        if((p.textContent || "").trim().length > 170 && !p.querySelector("a,button,input,select,textarea,label")) p.classList.add("ht-larga");
+        if((p.textContent || "").trim().length > limite && !p.querySelector("a,button,input,select,textarea,label")) p.classList.add("ht-larga");
       });
     }
     var pendiente = false;
     function revisar(){
       if(pendiente) return;
       pendiente = true;
-      (window.requestAnimationFrame || setTimeout)(function(){ pendiente = false; acomodarBotonNube(); if(esCelular()) marcarTextosLargos(); });
+      (window.requestAnimationFrame || setTimeout)(function(){ pendiente = false; acomodarBotonNube(); marcarTextosLargos(); });
     }
     if(window.MutationObserver) new MutationObserver(revisar).observe(document.body, { childList: true, subtree: true });
     new MutationObserver(revisar).observe(de, { attributes: true, attributeFilter: ["class"] });
     document.addEventListener("click", function(ev){
-      if(!esCelular() || !ev.target.closest) return;
+      if(!ev.target.closest) return;
       var p = ev.target.closest(".ht-larga");
       if(p) p.classList.toggle("ht-abierta");
     });

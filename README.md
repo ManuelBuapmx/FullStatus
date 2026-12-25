@@ -233,9 +233,20 @@ Desde el 14/dic/2026 el APK de Admin ya no dibuja la pantalla de escritorio enco
 - **Encabezado compacto**: logo, escuela, estado y el botón «☁ Alumnos» (app.js lo mueve al encabezado; en Windows sigue flotando abajo a la izquierda).
 - **Tarjetas** con menos margen, botones de una fila repartidos al ancho, campos a lo ancho y cuadros de diálogo que salen de abajo.
 - **Tablas como tarjetas**: Resultados, «En vivo» de Resultados y «En vivo» de Exámenes (clase `tarjetas` y celdas `tj-titulo`, `tj-lado`, `tj-ancho`, `tj-meta` con `data-l`, `tj-accion`, `tj-botones`). Historial y Calificaciones siguen siendo tablas que se desplazan de lado, con la columna de nombres más angosta.
-- **Textos de ayuda largos** (más de 170 caracteres) en 2 renglones con «ver más»; al tocarlos se abren o se cierran (app.js, sección «VISTA DE CELULAR»).
+- **Textos de ayuda largos** (más de 170 caracteres) en 2 renglones con «ver más»; al tocarlos se abren o se cierran (app.js, sección «VISTA DE CELULAR»). Desde el 25/dic/2026 también en Windows (1 renglón, más de 240 caracteres).
 
 Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: número de compilación y commit de FullStatus), para saber cuál está instalada. En la app de Windows `html.vista-celular` nunca se pone, aunque la ventana se haga angosta, así que se ve igual que antes (comprobado con capturas antes/después).
+
+## Diseño (rediseño del 25/dic/2026, Windows y APK)
+
+Mismo estilo que la app del alumno (FullStatus Student): **tinta violeta oscura `#1C1A33` + amarillo lápiz `#FFC83D`**, letra **Lexend** (`fonts/lexend-latin-wght-normal.woff2`, SIL OFL, ver `fonts/OFL.txt`; sustituye a Inter) y **menos texto a la vista**.
+
+- **Colores y medidas** en las variables de `:root` (`styles.css`); casi todo el archivo las usa. El bloque «REDISEÑO 25/dic/2026» al final de `styles.css` ajusta componentes sin cambiar ninguna clase ni id que use `app.js`.
+- **Encabezado** tinta con la franja amarilla arriba (como la credencial del alumno). En Windows los botones de estado son un poco más chicos para que quepan en un renglón a 1366 px.
+- **Pestañas** como barra con íconos también en Windows (la elegida en blanco); en el celular siguen abajo.
+- **Tarjetas** redondeadas (20 px) con borde suave y sin sombra; campos y botones de 12 px; la acción principal de cada pantalla en amarillo (`#btnPublicarCalif`, `#btnSellosTodos`, `#iaElegir`, `#btnMateriasVer`).
+- **Menos texto:** se quitaron las etiquetas en mayúsculas encima de los títulos (`.eyebrow`, oculta) y se acortaron los textos que siempre están a la vista (reglas de retardos y remedial en Historial, extra en Calificaciones, Grupos institucionales, agregar materia, grupos en el APK). Los textos de ayuda largos se pliegan con «ver más» **también en Windows** (1 renglón, más de 240 caracteres; en el celular 2 renglones, más de 170).
+- **Botón Atrás del celular (APK):** cierra la ventana abierta (como «Cancelar»), regresa a la pestaña anterior y, en «Pasar lista», cierra la app como antes (`atrasApk` en `app.js`; plugin `@capacitor/app` del proyecto FullStatus-Admin-Android, por el puente `window.Capacitor.addListener` / `nativePromise`). En Windows no aplica.
 
 ## Flujo de uso
 
@@ -246,6 +257,12 @@ Al pie de la pantalla el APK muestra su compilación («APK 11 · 69b78a0»: nú
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-25 14:20 (México) — Rediseño del Admin con el estilo de la app del alumno (Windows y APK)
+- **Pedido:** «optimizaremos la app de admin al igual que hicimos con la student».
+- **Qué cambió:** ver «Diseño». Colores, letra Lexend, encabezado, pestañas con íconos en Windows, tarjetas, botones y campos; textos fijos acortados y textos de ayuda largos plegados también en Windows; botón Atrás del APK. Arreglos chicos: «Exámen automático» → «Examen automático» y un examen sin relacionar sin nombre ya no dice «undefined».
+- **Qué no cambió:** ninguna función, id ni clase que use `app.js` o los módulos de Supabase; la lógica de pasar lista, historial, calificaciones, exámenes, sincronización, Excel y ciclo es la misma.
+- **Probado** (Windows 1366 px y carpeta del APK a 390 px): capturas de las 6 pestañas antes y después; las pruebas de siempre (`sync`, `sellos`, `programa` PLC, `calculo`, `materias`, `ia_lista`, `ciclo_vista`, `ciclo_drive`, `unidad_quitada`, `candado`) sin errores en los dos; Atrás simulado en el APK: cierra «Buscar alumno», luego Calificaciones → Exámenes → Grupos → Pasar lista y, ahí, cierra la app; texto largo en Windows plegado a 1 renglón y se abre al tocarlo.
 
 ### 2026-12-24 14:00 (México) — APK: sin botón de Google Drive en «Ciclos anteriores»
 - **Qué pasó:** ya cerrado el ciclo «Septiembre–Diciembre 2026» (24/dic, 13:47), en el APK «Guardar copia en Drive» abrió Google y salió «Acceso bloqueado: error de autorización · Error 400: origin_mismatch». El APK no tiene Google Drive: Google no deja iniciar sesión dentro de una app de celular (por eso todo lo de Drive ya estaba oculto en el APK; este botón se había quedado).

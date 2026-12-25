@@ -1,29 +1,36 @@
+/* PRISMAL MESH (25/dic/2026): REDISEÑO DEL ADMIN con el mismo estilo de la app del alumno: tinta violeta oscura +
+   amarillo lápiz, letra Lexend (diseñada para leer con menos esfuerzo; SIL Open Font License, ver fonts/OFL.txt),
+   tarjetas redondeadas sin sombra y menos texto a la vista. Los colores viven en estas variables: casi todo el resto del
+   archivo las usa, así que basta cambiarlas aquí. Al final del archivo está el bloque «REDISEÑO 25/dic/2026». */
 @font-face{
-  font-family:"Inter";
+  font-family:"Lexend";
   font-style:normal;
   font-weight:100 900;
   font-display:swap;
-  src:url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  src:url("fonts/lexend-latin-wght-normal.woff2") format("woff2");
 }
 
 :root{
-  --brand-primary:#0f172a;
-  --brand-accent:#f59e0b;
-  --bg:#f1f5f9;
+  --brand-primary:#1C1A33;   /* tinta */
+  --brand-accent:#FFC83D;    /* amarillo lápiz */
+  --bg:#F2F4F8;
   --surface:#FFFFFF;
   --ink:var(--brand-primary);
-  --ink-soft:#64748b;
-  --line:#cbd5e1;
+  --ink-2:#3B3958;
+  --ink-soft:#62677D;
+  --line:#E1E4ED;
   --accent:var(--brand-accent);
   --accent-ink:#FFFFFF;
-  --accent-soft:#fef3c7;
-  --presente:#16a34a;
-  --falta:#dc2626;
-  --retardo:#d97706;
-  --justificada:#2563eb;
-  --radius:8px;
-  --shadow:0 8px 24px rgba(15,23,42,.07);
-  --sans:"Inter", ui-sans-serif, system-ui, sans-serif;
+  --accent-soft:#FFF3CC;
+  --accent-texto:#6B4700;
+  --presente:#1E9A55;
+  --falta:#E0464B;
+  --retardo:#EE8420;
+  --justificada:#7357F0;
+  --radius:12px;
+  --radius-card:20px;
+  --shadow:none;
+  --sans:"Lexend", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
@@ -678,3 +685,119 @@ html.vista-celular .ia-fila .ia-mat{flex:1 1 100%;width:auto;margin-left:58px;}
 .mat-unidades,.mat-grupos{margin:0 0 6px;padding-left:1.3em;}
 .mat-unidades li,.mat-grupos li{margin:3px 0;}
 html.vista-celular .mat-resumen{white-space:normal;}
+
+/* =====================================================================================================
+   PRISMAL MESH (25/dic/2026): REDISEÑO 25/dic/2026 (Windows y APK). Mismo estilo que la app del alumno.
+   Va al final para ganarle a las reglas de arriba sin tocar los nombres de clases que usa app.js.
+   ===================================================================================================== */
+body{letter-spacing:0;}
+#app{max-width:1480px;}
+.launch-screen{background:var(--brand-primary);}
+
+/* Encabezado: tinta con la franja amarilla arriba (como la credencial del alumno). */
+header.top{border-bottom:0;border-top:6px solid var(--brand-accent);}
+header.top h1{font-weight:700;letter-spacing:-.01em;}
+.estado-pill, header.top #fsb-boton, header.top .conn .btn-escuela{border-radius:999px;font-weight:600;}
+.estado-pill.pendiente, .estado-pill.alerta{border-color:rgba(255,200,61,.8);color:#FFE29A;}
+.grupo-global select{border-radius:12px;background-color:rgba(255,255,255,.1);}
+
+/* Pestañas: barra con íconos, la elegida en blanco (también en Windows). */
+html:not(.vista-celular) nav.tabs{
+  display:flex;flex-wrap:wrap;gap:4px;margin-top:18px;padding:5px;border:0;border-radius:16px;background:#E5E8F0;width:max-content;max-width:100%;
+}
+html:not(.vista-celular) nav.tabs button{
+  display:inline-flex;align-items:center;gap:8px;margin:0;top:0;padding:9px 16px;min-height:44px;border:0;border-radius:12px;
+  color:var(--ink-2);font-weight:600;font-size:.95rem;
+}
+html:not(.vista-celular) nav.tabs .tab-ico{display:inline-flex;width:20px;height:20px;}
+html:not(.vista-celular) nav.tabs .tab-ico svg{width:100%;height:100%;}
+html:not(.vista-celular) nav.tabs button:hover{background:rgba(255,255,255,.6);color:var(--ink);}
+html:not(.vista-celular) nav.tabs button.active{background:var(--surface);color:var(--ink);font-weight:700;border:0;box-shadow:0 1px 2px rgba(28,26,51,.14);}
+section.panel{padding-top:20px;}
+
+/* Tarjetas: más redondas, borde suave, sin sombra. */
+.card{border:1.5px solid var(--line);border-radius:var(--radius-card);box-shadow:none;}
+.card h2{font-size:1.15rem;letter-spacing:-.01em;}
+.eyebrow{display:none;}   /* etiquetas en mayúsculas encima de cada título: se repetían con el título */
+
+/* Campos. */
+input[type=text], input[type=date], input[type=datetime-local], input[type=search], input[type=number], input[type=password], textarea, select{
+  border:1.5px solid var(--line);border-radius:12px;min-height:46px;
+}
+input:focus, textarea:focus, select:focus{outline:2px solid var(--brand-accent);outline-offset:1px;border-color:var(--ink);}
+.field label{font-size:.82rem;font-weight:600;color:var(--ink-soft);}
+
+/* Botones. */
+button.btn{border-radius:12px;font-weight:600;min-height:44px;padding:10px 18px;transition:transform .08s ease;}
+button.btn:active{transform:scale(.98);}
+button.btn.secondary{background:var(--surface);color:var(--ink);border:1.5px solid var(--line);}
+button.btn.secondary:hover{filter:none;border-color:var(--ink-soft);background:#FAFBFD;}
+button.btn.danger{background:var(--surface);color:#B42328;border:1.5px solid #F5C2C4;border-radius:12px;}
+button.btn.danger:hover{filter:none;background:#FDF1F1;}
+label.filebtn{background:var(--surface);color:var(--ink);border:1.5px solid var(--line);border-radius:12px;font-weight:600;padding:10px 16px;}
+.link-sutil{color:var(--ink-2);text-decoration-color:var(--brand-accent);text-decoration-thickness:2px;text-underline-offset:3px;}
+/* Acción principal de cada pantalla: amarillo (como «Comenzar» en la app del alumno). */
+#btnPublicarCalif, #btnSellosTodos, #iaElegir, #btnMateriasVer{background:var(--brand-accent);color:var(--ink);}
+
+/* Pasar lista. */
+.tarjeta{border:1.5px solid var(--line);border-radius:24px;box-shadow:none;}
+.tarjeta .nombre-grande{font-size:1.9rem;letter-spacing:-.01em;}
+.btn-estado{border-radius:16px;min-height:64px;font-size:1.15rem;}
+.barra{height:8px;border-radius:99px;background:#E5E8F0;}
+.barra-fill{background:var(--brand-accent);border-radius:99px;}
+.chip{border-radius:10px;border-width:1.5px;}
+
+/* Historial y resúmenes: recuadros con número grande. */
+.hist-summary{gap:8px;background:none;border:0;border-radius:0;overflow:visible;}
+.hist-summary div{background:var(--bg);border-radius:14px;padding:12px 14px;}
+.hist-summary strong{font-size:1.45rem;letter-spacing:-.02em;}
+.table-scroll{border:1.5px solid var(--line);border-radius:16px;}
+table.matriz thead th{background:var(--accent-soft);}
+table.matriz th:first-child, table.matriz td:first-child{border-right:1.5px solid var(--line);}
+.etiqueta-remedial{background:var(--falta);}
+
+/* Textos de ayuda largos: 2 renglones y «ver más» (app.js les pone .ht-larga; al tocarlos se abren). Ahora también en
+   Windows: lo que antes eran párrafos completos queda a un toque. */
+.helptext.ht-larga{cursor:pointer;}
+.helptext.ht-larga:not(.ht-abierta){position:relative;max-height:2.9em;overflow:hidden;}
+.helptext.ht-larga:not(.ht-abierta)::after{
+  content:"ver más";position:absolute;right:0;bottom:0;padding-left:34px;font-weight:700;color:var(--ink);
+  text-decoration:underline;text-decoration-color:var(--brand-accent);text-decoration-thickness:2px;
+  background:linear-gradient(90deg, rgba(255,255,255,0), var(--surface) 32px);
+}
+
+/* Exámenes. */
+.exa-tabs{background:#E5E8F0;border-radius:16px;}
+.exa-tab{border-radius:12px;}
+.exa-chip{border-width:1.5px;}
+.exa-item.abierto{background:var(--bg);border-radius:14px;}
+.exa-detalle{background:var(--bg);border-left-color:var(--brand-accent);}
+.exa-preg{border:1.5px solid var(--line);border-radius:16px;}
+.exa-num{background:var(--brand-primary);}
+.exa-aviso{border-radius:12px;}
+.exa-badge{color:var(--accent-texto);}
+.viv-confirmar{border-radius:14px;}
+
+/* Avisos y cajas de color. */
+.ciclo-aviso,.ciclo-ok,.ciclo-error,.ia-avisos{border-radius:14px;}
+.ciclo-aviso{background:var(--accent-soft);border-color:#F1D88C;color:var(--accent-texto);}
+.card.ciclo-pendiente{background:#FFFBEA;border-color:#F1D88C;}
+
+/* Ventanas emergentes y aviso flotante. */
+.modal-fondo{background:rgba(28,26,51,.5);}
+.modal-caja{border-radius:20px;box-shadow:0 24px 60px rgba(28,26,51,.28);}
+.toast{border-radius:14px;}
+
+/* Celular (APK): barra de abajo con el ícono elegido en amarillo suave y tinta. */
+html.vista-celular header.top{border-top-width:5px;}
+html.vista-celular nav.tabs button.active{color:var(--ink);}
+html.vista-celular nav.tabs button.active .tab-ico{background:var(--accent-soft);color:var(--ink);}
+html.vista-celular .card{border-radius:18px;}
+html.vista-celular .tarjeta{border-radius:20px;}
+/* Encabezado de Windows: con Lexend (más ancha) los botones de estado no cabían en un renglón a 1366 px. */
+html:not(.vista-celular) .estado-pill, html:not(.vista-celular) header.top #fsb-boton{font-size:.74rem;padding:5px 10px;gap:6px;}
+html:not(.vista-celular) .conn{gap:6px;}
+html:not(.vista-celular) .grupo-global select{min-width:190px;}
+html:not(.vista-celular) .top-izq{gap:16px;}
+/* En Windows los renglones son muy anchos: los textos largos se pliegan a 1 renglón (en el celular, 2). */
+html:not(.vista-celular) .helptext.ht-larga:not(.ht-abierta){max-height:1.45em;}
