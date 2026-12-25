@@ -3,6 +3,10 @@
 // Versión 2 (25/dic/2026, «Revisa y critica» de la primera clase real): «verificar» solo para datos técnicos, no inventar
 // personas ni recursos, objetivo observable, momentos breves, palabras sencillas y campo «material» (evaluaciones completas
 // con respuestas, reglamento, hojas de trabajo).
+// Versión 3 (25/dic/2026): la clase con material tardó ~97 s y el intermediario de Supabase cortó la conexión («Failed to
+// fetch», apagado «EarlyDrop»). Ahora: Gemini piensa en nivel bajo (thinkingLevel LOW; si el modelo no lo acepta, sin él),
+// tiempo máximo de 135 s con un aviso claro, y si la app lo pide ({latido:true}) la respuesta sale de inmediato y manda un
+// espacio cada 8 s hasta que llega la clase (JSON con espacios al inicio; los errores van en {error, mensaje}).
 // «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
 // las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
 // (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
@@ -17,10 +21,13 @@
 //   {accion:"estado"}  → {configurada, origen}
 //   {accion:"generar", materia, unidad, unidad_titulo, tipo:"teoria"|"practica", tema, duracion_min, notas}
 //   {accion:"ajustar", ...lo mismo, clase:{…la clase actual…}, instruccion:"hazla más corta"}
+//   (+ latido:true para la respuesta con espacios de mantenimiento; versión 3)
 //   → {ok, clase:{…}, modelo, uso}. No guarda nada: la app la muestra y el profesor decide si la guarda (tabla clases_ia).
 
 const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
   .split(",").map((m) => m.trim()).filter(Boolean);
+const LIMITE_MS = Number(Deno.env.get("IA_LIMITE_MS") || 135000);   // antes del límite de 150 s de las funciones de Supabase
+const LATIDO_MS = Number(Deno.env.get("IA_LATIDO_MS") || 8000);
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -172,11 +179,16 @@ function leerJson(texto: string): any {
 
 async function pedirAGemini(clave: string, sistema: string, pedido: string) {
   let ultimo = { status: 502, mensaje: "Gemini no respondió." };
+  const fin = Date.now() + LIMITE_MS;
   for (const modelo of MODELOS_GEMINI) {
-    // Primero con el esquema; si el modelo no lo acepta (400 por el esquema), sin él (la forma va en las instrucciones).
-    for (const conEsquema of [true, false]) {
+    // Primero con esquema y pensando poco; si el modelo rechaza alguna de las dos cosas (400), se reintenta sin ella.
+    let conEsquema = true, pensarPoco = true;
+    for (let intento = 0; intento < 3; intento++) {
+      const resta = fin - Date.now();
+      if (resta < 15000) return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar, o pide una clase más corta o sin tanto material." };
       const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 16000, temperature: 0.6 };
       if (conEsquema) generationConfig.responseSchema = ESQUEMA;
+      if (pensarPoco) generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
       let resp: Response;
       try {
         resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelo) + ":generateContent", {
@@ -187,15 +199,20 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
             contents: [{ role: "user", parts: [{ text: pedido }] }],
             generationConfig,
           }),
+          signal: AbortSignal.timeout(resta),
         });
-      } catch (_e) {
+      } catch (e) {
+        if (e && ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError")) {
+          return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar, o pide una clase más corta o sin tanto material." };
+        }
         return { ok: false as const, status: 502, mensaje: "No se pudo conectar con Gemini. Revisa la conexión y vuelve a intentar." };
       }
       const datos: any = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos) };
         const m = String(datos?.error?.message || "");
-        if (resp.status === 400 && conEsquema && /schema|response_schema|responseSchema|propert/i.test(m)) continue; // sin esquema
+        if (resp.status === 400 && pensarPoco && /thinking/i.test(m)) { pensarPoco = false; continue; }   // sin thinkingLevel
+        if (resp.status === 400 && conEsquema && /schema|response_schema|responseSchema|propert/i.test(m)) { conEsquema = false; continue; } // sin esquema
         if (resp.status === 404 || resp.status === 429 || resp.status >= 500) break;   // siguiente modelo
         return { ok: false as const, ...ultimo };
       }
@@ -208,10 +225,29 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
         break;
       }
       const u = datos?.usageMetadata || {};
-      return { ok: true as const, clase, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null } };
+      return { ok: true as const, clase, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null, ms: LIMITE_MS - (fin - Date.now()) } };
     }
   }
   return { ok: false as const, ...ultimo };
+}
+
+// Respuesta que sale de inmediato y manda un espacio cada LATIDO_MS mientras Gemini trabaja, para que ningún intermediario
+// corte la conexión por inactividad. Al final va el JSON (los espacios de antes no estorban a JSON.parse).
+function conLatido(trabajo: Promise<unknown>): Response {
+  const cod = new TextEncoder();
+  let reloj: number | undefined;
+  const cuerpo = new ReadableStream({
+    start(ctrl) {
+      ctrl.enqueue(cod.encode(" "));
+      reloj = setInterval(() => { try { ctrl.enqueue(cod.encode(" ")); } catch (_e) { /* ya se cerró */ } }, LATIDO_MS);
+      trabajo.then((r) => r, () => ({ error: "ia", mensaje: "No se pudo preparar la clase. Vuelve a intentar." })).then((r) => {
+        clearInterval(reloj);
+        try { ctrl.enqueue(cod.encode(JSON.stringify(r))); ctrl.close(); } catch (_e) { /* la app ya no escucha */ }
+      });
+    },
+    cancel() { clearInterval(reloj); },
+  });
+  return new Response(cuerpo, { status: 200, headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
 }
 
 const FORMA_TEXTO = `
@@ -329,7 +365,9 @@ Deno.serve(async (req: Request) => {
     return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);
   }
 
-  const r = await pedirAGemini(clave, sistema, pedido);
-  if (!r.ok) return json({ error: "ia", mensaje: r.mensaje }, 502);
-  return json({ ok: true, clase: normalizar(r.clase, tipo, duracion), modelo: r.modelo, uso: r.uso });
+  const trabajo = pedirAGemini(clave, sistema, pedido).then((r) =>
+    r.ok ? { ok: true, clase: normalizar(r.clase, tipo, duracion), modelo: r.modelo, uso: r.uso } : { error: "ia", mensaje: r.mensaje, status: r.status });
+  if (cuerpo?.latido === true) return conLatido(trabajo);
+  const r = await trabajo as any;
+  return r.ok ? json(r) : json({ error: r.error, mensaje: r.mensaje }, 502);
 });

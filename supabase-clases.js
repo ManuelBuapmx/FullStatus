@@ -131,7 +131,18 @@
   function sinSesionErr() { var e = new Error('Inicia sesión de administrador en «☁ Alumnos» para continuar.'); e.sinSesion = true; return e; }
   function rest(ruta, op) { return sesion().rest(ruta, op).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
   function rpc(nombre, cuerpo) { return sesion().rpc(nombre, cuerpo).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
-  function funcion(cuerpo) { return sesion().funcion(FUNCION, cuerpo).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+  // Con «latido» la función contesta de inmediato y manda espacios mientras Gemini trabaja (así no se corta la conexión a
+  // los ~100 s); los errores llegan como {error, mensaje} con estado 200, y si la respuesta llega incompleta se avisa.
+  function funcion(cuerpo) {
+    var largo = cuerpo && (cuerpo.accion === 'generar' || cuerpo.accion === 'ajustar');
+    if (largo) cuerpo = Object.assign({ latido: true }, cuerpo);
+    return sesion().funcion(FUNCION, cuerpo).then(function (r) {
+      if (r && r.sinSesion) throw sinSesionErr();
+      if (r && r.error && !r.ok) { var e = new Error(r.mensaje || 'No se pudo preparar la clase.'); e.codigo = r.error; throw e; }
+      if (largo && !(r && r.clase)) throw new Error('La clase no llegó completa (se cortó la conexión). Vuelve a intentar.');
+      return r;
+    });
+  }
 
   function programas() {
     var lista = [];
@@ -231,6 +242,7 @@
     if (e && e.sinSesion) { est.error = e.message; return; }
     if (e && e.codigo === 'falta_clave') { est.ia.estado = 'no'; est.error = ''; return; }
     est.error = (e && e.message) || 'No se pudo preparar la clase. Vuelve a intentar.';
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(est.error)) est.error = 'Se cortó la conexión con el servidor mientras Gemini preparaba la clase. Revisa tu internet y vuelve a intentar; lo que tenías en pantalla no se perdió.';
     if (/no es válida/.test(est.error)) { est.ia.estado = 'no'; est.ia.verCampo = true; }
   }
   function guardar() {
