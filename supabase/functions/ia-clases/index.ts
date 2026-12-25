@@ -1,5 +1,8 @@
 // Propiedad intelectual de PRISMAL MESH. Todos los derechos reservados.
 // PRISMAL MESH (25/dic/2026): IA · PREPARAR CLASES (FullStatus Admin, Windows y APK, pestaña «Clases»).
+// Versión 2 (25/dic/2026, «Revisa y critica» de la primera clase real): «verificar» solo para datos técnicos, no inventar
+// personas ni recursos, objetivo observable, momentos breves, palabras sencillas y campo «material» (evaluaciones completas
+// con respuestas, reglamento, hojas de trabajo).
 // «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
 // las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
 // (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
@@ -72,13 +75,17 @@ const ESQUEMA = {
       type: "ARRAY", description: "Criterios observables que suman 100 puntos (vacío si no se evalúa)",
       items: { type: "OBJECT", properties: { criterio: S("Criterio observable"), puntos: { type: "INTEGER" } }, required: ["criterio", "puntos"] },
     },
+    material: {
+      type: "ARRAY", description: "Material listo para imprimir o proyectar: evaluaciones completas con sus respuestas, reglamento, hoja de trabajo. Vacío si la clase no lo necesita.",
+      items: { type: "OBJECT", properties: { titulo: S("Qué es: «Evaluación diagnóstica (8 reactivos)», «Reglamento del laboratorio»…"), contenido: S("El material completo, listo para copiar; las respuestas al final bajo «Respuestas»") }, required: ["titulo", "contenido"] },
+    },
     tips_docente: LISTA("Consejos solo para el profesor: qué preparar antes, qué suele confundir, plan B si falla el equipo"),
-    verificar: LISTA("Datos, cifras o menús que el profesor debe comprobar en el manual antes de la clase"),
+    verificar: LISTA("SOLO datos técnicos (cifras, modelos, menús, normas) que conviene confirmar en el manual o la ficha técnica"),
   },
   required: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
-    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "tips_docente", "verificar"],
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
   propertyOrdering: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
-    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "tips_docente", "verificar"],
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -88,7 +95,13 @@ Cómo escribir:
 - Español de México, claro y directo, sin relleno ni frases motivacionales. Sus alumnos son jóvenes universitarios de ingeniería (18 a 22 años): explica con ejemplos de la vida real y de la industria.
 - En la UTTECAM las horas son «Saber» (teoría) y «Saber Hacer» (práctica). Una clase de TEORÍA explica y termina con una actividad corta en el aula. Una clase de PRÁCTICA es trabajo en equipo con el equipo del laboratorio o la computadora y deja una evidencia.
 - Los minutos de «momentos» suman exactamente la duración pedida.
-- Nunca inventes datos técnicos, cifras, nombres de menús ni normas. Usa la ficha verificada que viene abajo. Si necesitas un dato que no está en la ficha y no estás seguro, escríbelo igual y agrégalo a «verificar» explicando qué revisar.
+- Nunca inventes datos técnicos, cifras, nombres de menús ni normas. Usa la ficha verificada que viene abajo. Si necesitas un dato técnico que no está en la ficha y no estás seguro, escríbelo igual y agrégalo a «verificar» explicando qué revisar.
+- «verificar» es SOLO para datos técnicos dudosos (cifras, modelos, menús, normas) que se confirman en un manual o una ficha técnica. Lo que hay que preparar o conseguir (rotular estaciones, imprimir hojas, revisar el equipo) va en «tips_docente». Si no hay datos dudosos, «verificar» va vacío.
+- No inventes personas, puestos, recursos, fechas ni porcentajes que el profesor no te dio (jefe de taller, almacén, existencias, ponderaciones, fechas de corte). Si la clase los necesita, escribe «[define tú: …]».
+- «objetivo»: una sola oración de máximo 25 palabras con algo que el alumno HACE y se puede observar (resuelve, programa, cablea, explica, compara), no «conocer», «asimilar» ni «comprender».
+- En «momentos», «docente» y «alumnos» son frases cortas (máximo 30 palabras cada una); el detalle va en «explicacion».
+- Palabras de todos los días y buena ortografía: nada de «socializar», «asimilar», «instrumento», «coadyuvar» ni palabras que no existen; di «relevadores», «examen», «compartir».
+- «material»: si la clase aplica una evaluación (diagnóstico, examen corto, quiz) escribe TODOS los reactivos completos y al final sus respuestas; si presenta un reglamento, escribe el reglamento completo; si deja una hoja de trabajo, escríbela. Que se pueda imprimir tal cual. Si no hace falta, va vacío.
 - No uses nombres de alumnos reales.
 - «tips_docente» es asesoría para el profesor: qué preparar antes, qué suele confundir a los alumnos, cómo resolver si algo falla, cómo saber si el grupo entendió.
 - Lo que no aplique a esta clase va como lista vacía [] (por ejemplo, «seguridad» y «tabla_es» en una clase de teoría sin equipo).
@@ -120,7 +133,7 @@ FICHA VERIFICADA (manual de sistema LOGO! de Siemens y ayuda de LOGO!Soft Comfor
 - Errores clásicos: programar como NC un paro que ya está cableado NC (el motor nunca arranca: en el programa va como NA); doble bobina (manda la última); elegir en el proyecto un modelo distinto al físico; unidad de tiempo equivocada; contador sin reset o con R siempre en 1; olvidar enclavamientos en inversión de giro (en la instalación real también va el enclavamiento eléctrico con contactos NC de KM1/KM2).
 
 PLAN DEL CUATRIMESTRE:
-- Unidad 1 «Fundamentos de los PLC» (21 h, 4–22 ene 2027, 12 clases): diagnóstico y reglamento; arquitectura y ciclo de scan; matriz de sensores y actuadores por tipo de E/S; comparativa LOGO! vs S7-1200 vs Micro800; pirámide de automatización y topologías; protocolos PROFIBUS DP, MODBUS, DeviceNet, ControlNet y Ethernet industrial; Entregable 1 = reporte técnico de selección de PLC (PDF único); clase 8 = examen corto (8 de opción múltiple + 5 de relacionar protocolos), solo después del Entregable 1; diagrama eléctrico y de red con tabla de IP; Web Server y simulación; cableado con hoja de verificación firmada y rotación de 5 LOGO!; Entregable 2 = portafolio de integración a red (PDF único).
+- Unidad 1 «Fundamentos de los PLC» (21 h, 4–22 ene 2027, 12 clases): diagnóstico (8 reactivos, no cuenta para la calificación: señal digital y analógica, contactos NA/NC, AND y OR, contactor y relé térmico, riesgo 24 V DC vs 127 V AC, dirección IP, sensores industriales, arranque-paro a mano) y reglamento firmado con equipos por estación; arquitectura y ciclo de scan; matriz de sensores y actuadores por tipo de E/S; comparativa LOGO! vs S7-1200 vs Micro800; pirámide de automatización y topologías; protocolos PROFIBUS DP, MODBUS, DeviceNet, ControlNet y Ethernet industrial; Entregable 1 = reporte técnico de selección de PLC (PDF único); clase 8 = examen corto (8 de opción múltiple + 5 de relacionar protocolos), solo después del Entregable 1; diagrama eléctrico y de red con tabla de IP; Web Server y simulación; cableado con hoja de verificación firmada y rotación de 5 LOGO!; Entregable 2 = portafolio de integración a red (PDF único).
 - Unidad 2 «Programación de los PLC» (42 h, 25 ene–5 mar 2027): lenguajes IEC 61131-3 (LAD y FBD; IL y GRAFCET solo lectura) y lógica booleana; P1 arranque-paro con autoretención; P2 inversión de giro con enclavamientos; P3 semáforo temporizado; P4 conteo en banda; P5 comparación analógica (nivel de tanque con potenciómetro 0–10 V en I7 e histéresis); caso integrador. Cada práctica: primero simulación, luego hardware con firma.
 - Unidad 3 «Aplicaciones PLCs en procesos industriales» (8 mar–16 abr 2027): reutiliza lo de la Unidad 2 como bloques UDF.
 
@@ -204,7 +217,7 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
 const FORMA_TEXTO = `
 
 Responde SOLO con un objeto JSON (sin texto antes ni después) con exactamente estas claves:
-{"titulo":"","tipo":"teoria|practica","objetivo":"","duracion_min":120,"resumen":"","materiales":[],"momentos":[{"nombre":"","minutos":0,"docente":"","alumnos":""}],"explicacion":[{"subtitulo":"","texto":""}],"ejemplos":[],"seguridad":[],"tabla_es":[{"direccion":"","tipo":"","dispositivo":""}],"pasos":[{"titulo":"","detalle":""}],"solucion":[{"lenguaje":"","texto":""}],"pase_hardware":[],"errores_comunes":[],"preguntas_cierre":[],"actividad":{"instrucciones":"","entregable":""},"lista_cotejo":[{"criterio":"","puntos":0}],"tips_docente":[],"verificar":[]}`;
+{"titulo":"","tipo":"teoria|practica","objetivo":"","duracion_min":120,"resumen":"","materiales":[],"momentos":[{"nombre":"","minutos":0,"docente":"","alumnos":""}],"explicacion":[{"subtitulo":"","texto":""}],"ejemplos":[],"seguridad":[],"tabla_es":[{"direccion":"","tipo":"","dispositivo":""}],"pasos":[{"titulo":"","detalle":""}],"solucion":[{"lenguaje":"","texto":""}],"pase_hardware":[],"errores_comunes":[],"preguntas_cierre":[],"actividad":{"instrucciones":"","entregable":""},"lista_cotejo":[{"criterio":"","puntos":0}],"material":[{"titulo":"","contenido":""}],"tips_docente":[],"verificar":[]}`;
 
 // Deja la clase con la forma exacta que dibuja la app, aunque Gemini omita algo.
 function normalizar(c: any, tipo: string, duracion: number) {
@@ -237,6 +250,8 @@ function normalizar(c: any, tipo: string, duracion: number) {
     preguntas_cierre: lista(c?.preguntas_cierre),
     actividad: { instrucciones: txt(act.instrucciones, 2000), entregable: txt(act.entregable, 600) },
     lista_cotejo: cotejo,
+    material: (Array.isArray(c?.material) ? c.material : []).filter((x: any) => x && typeof x === "object" && (x.titulo || x.contenido)).slice(0, 8)
+      .map((x: any) => ({ titulo: txt(x.titulo, 200) || "Material", contenido: txt(x.contenido, 16000) })),
     tips_docente: lista(c?.tips_docente),
     verificar: lista(c?.verificar),
   };

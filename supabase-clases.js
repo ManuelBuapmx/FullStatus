@@ -337,15 +337,15 @@
     lista('Pase a hardware (revisar en el simulador)', c.pase_hardware);
     lista('Errores comunes', c.errores_comunes);
     if (c.actividad && (c.actividad.instrucciones || c.actividad.entregable)) { L.push('', 'ACTIVIDAD', c.actividad.instrucciones || ''); if (c.actividad.entregable) L.push('Entregable: ' + c.actividad.entregable); }
+    if (c.material && c.material.length) { c.material.forEach(function (x) { L.push('', (x.titulo || 'Material').toUpperCase(), x.contenido || ''); }); }
     if (c.lista_cotejo && c.lista_cotejo.length) { L.push('', 'LISTA DE COTEJO'); c.lista_cotejo.forEach(function (x) { L.push('- ' + x.criterio + ' (' + x.puntos + ' pts)'); }); }
     lista('Preguntas de cierre', c.preguntas_cierre);
     lista('Para ti', c.tips_docente);
     return L.join('\n');
   }
-  function copiar() {
-    if (!est.clase) return;
-    var texto = textoPlano(est.clase, est.meta);
-    var hecho = function () { aviso('Clase copiada. Pégala en Word, Docs o donde la necesites.'); };
+  function copiar(texto, msg) {
+    if (!texto) return;
+    var hecho = function () { aviso(msg || 'Copiado. Pégalo en Word, Docs o donde lo necesites.'); };
     var respaldo = function () {
       var ta = document.createElement('textarea'); ta.value = texto; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
@@ -475,7 +475,7 @@
     }
     var h = '<article class="card cls-clase">';
     h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
-      '<h2>' + esc(c.titulo) + '</h2>' + (c.objetivo ? '<p class="cls-obj">' + esc(c.objetivo) + '</p>' : '') + (c.resumen ? '<p class="cls-res">' + esc(c.resumen) + '</p>' : '') + '</header>';
+      '<h2>' + esc(c.titulo) + '</h2>' + (c.objetivo ? '<p class="cls-obj"><span>Objetivo</span>' + esc(c.objetivo) + '</p>' : '') + (c.resumen ? '<p class="cls-res">' + esc(c.resumen) + '</p>' : '') + '</header>';
     h += '<div class="cls-acciones">' +
       (est.guardada ? '<span class="cls-guardada">' + ICONO.palomita + 'Guardada</span>' : '<button class="btn cls-guardar" data-acc="guardar"' + (est.guardando || est.generando ? ' disabled' : '') + '>' + (est.guardando ? 'Guardando…' : (est.id ? 'Guardar cambios' : 'Guardar')) + '</button>') +
       '<button class="btn secondary" data-acc="verAjuste"' + (est.generando ? ' disabled' : '') + '>Ajustar</button>' +
@@ -495,8 +495,8 @@
     if (c.momentos && c.momentos.length) {
       var total = c.momentos.reduce(function (s, x) { return s + (Number(x.minutos) || 0); }, 0);
       h += seccion('Cómo va la clase', '<ol class="cls-tiempos">' + c.momentos.map(function (x) {
-        return '<li><span class="cls-min">' + esc(x.minutos) + ' min</span><div><strong>' + esc(x.nombre) + '</strong>' +
-          (x.docente ? '<p><b>Tú:</b> ' + esc(x.docente) + '</p>' : '') + (x.alumnos ? '<p><b>Alumnos:</b> ' + esc(x.alumnos) + '</p>' : '') + '</div></li>';
+        return '<li><div class="cls-mom-cab"><span class="cls-min">' + esc(x.minutos) + ' min</span><strong>' + esc(x.nombre) + '</strong></div>' +
+          (x.docente ? '<p><b>Tú:</b> ' + esc(x.docente) + '</p>' : '') + (x.alumnos ? '<p><b>Alumnos:</b> ' + esc(x.alumnos) + '</p>' : '') + '</li>';
       }).join('') + '</ol>' + (total && total !== Number(c.duracion_min) ? '<p class="cls-nota">Los tiempos suman ' + total + ' min.</p>' : ''));
     }
     if (c.materiales && c.materiales.length) h += seccion('Materiales', ul(c.materiales));
@@ -517,6 +517,9 @@
     if (c.errores_comunes && c.errores_comunes.length) h += seccion('Errores comunes', ul(c.errores_comunes));
     if (c.actividad && (c.actividad.instrucciones || c.actividad.entregable)) h += seccion('Actividad', parrafos(c.actividad.instrucciones || '') +
       (c.actividad.entregable ? '<p class="cls-entregable"><b>Entregable:</b> ' + esc(c.actividad.entregable) + '</p>' : ''));
+    if (c.material && c.material.length) h += seccion('Material listo para usar', c.material.map(function (x, i) {
+      return '<div class="cls-mat"><div class="cls-mat-cab"><h4>' + esc(x.titulo) + '</h4><button type="button" class="btn secondary" data-copiar-mat="' + i + '">Copiar</button></div>' +
+        '<div class="cls-mat-txt">' + esc(x.contenido) + '</div></div>'; }).join(''), 'cls-material');
     if (c.lista_cotejo && c.lista_cotejo.length) {
       var suma = c.lista_cotejo.reduce(function (s, x) { return s + (Number(x.puntos) || 0); }, 0);
       h += seccion('Lista de cotejo', '<div class="cls-tabla"><table><thead><tr><th>Criterio</th><th class="num">Puntos</th></tr></thead><tbody>' +
@@ -557,6 +560,11 @@
     }
     if (b.hasAttribute('data-abrir')) { abrir(b.getAttribute('data-abrir')); return; }
     if (b.hasAttribute('data-ajuste-rapido')) { ajustar(b.getAttribute('data-ajuste-rapido')); return; }
+    if (b.hasAttribute('data-copiar-mat')) {
+      var mat = est.clase && est.clase.material && est.clase.material[Number(b.getAttribute('data-copiar-mat'))];
+      if (mat) copiar((mat.titulo ? mat.titulo + '\n\n' : '') + (mat.contenido || ''), '«' + (mat.titulo || 'Material') + '» copiado. Pégalo en Word para imprimirlo.');
+      return;
+    }
     var acc = b.getAttribute('data-acc');
     if (!acc) return;
     if (acc === 'generar') generar();
@@ -566,7 +574,7 @@
     else if (acc === 'verAjuste') { est.verAjuste = true; pintar(); var t = document.getElementById('clsAjuste'); if (t) t.focus(); }
     else if (acc === 'cerrarAjuste') { est.verAjuste = false; pintar(); }
     else if (acc === 'aplicarAjuste') { var ta = document.getElementById('clsAjuste'); ajustar(ta ? ta.value : est.ajuste); }
-    else if (acc === 'copiar') copiar();
+    else if (acc === 'copiar') { if (est.clase) copiar(textoPlano(est.clase, est.meta), 'Clase copiada. Pégala en Word, Docs o donde la necesites.'); }
     else if (acc === 'nueva') nueva();
     else if (acc === 'eliminar') eliminar();
     else if (acc === 'guardarClave') guardarClaveIA();
