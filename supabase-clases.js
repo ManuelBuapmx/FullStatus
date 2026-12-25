@@ -1,0 +1,622 @@
+/* Propiedad intelectual de PRISMAL MESH. Todos los derechos reservados.
+   PRISMAL MESH (25/dic/2026): PESTAÑA «CLASES» (FullStatus Admin, Windows y APK).
+   «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
+   las clases.» El profesor elige materia, unidad, Teoría o Práctica y el tema (o toca una sugerencia del plan de la
+   unidad); Gemini (gratis) le prepara la clase completa: objetivo, tiempos, guion, ejemplos, tabla de E/S, pasos,
+   solución en LAD y FBD, pase a hardware, errores comunes, actividad, lista de cotejo, consejos solo para él y lo que
+   debe verificar en el manual. La puede ajustar («hazla más corta»…), copiar y guardar.
+   - Es SOLO para el profesor: ningún alumno la ve. Las clases guardadas van a la tabla clases_ia (solo administrador),
+     así que están en Windows y en el celular.
+   - A Gemini solo se le manda el tema y las indicaciones. Nunca nombres, matrículas ni calificaciones.
+   - La generación la hace la función de Supabase «ia-clases» (la clave de Gemini nunca llega a la app). La clave se
+     pega una vez aquí mismo (queda cifrada en Supabase Vault, RPC ia_clave_gemini_guardar) o en los secretos de
+     Supabase como GEMINI_API_KEY.
+   - Usa window.FullStatusSupabase (supabase-asistencias.js) y, de app.js, window.FullStatusProgramasMateria y
+     window.FullStatusUI (confirmar / aviso). Debe cargarse después de los dos. */
+(function () {
+  'use strict';
+
+  var FUNCION = 'ia-clases';
+  var CLAVE_BORRADOR = 'fullstatusClasesBorrador_v1';
+
+  // Sugerencias de tema por unidad (del plan de la unidad que se armó con el profesor). Se pueden editar al tocarlas.
+  var SUGERENCIAS = [
+    { patron: /controladores logicos|plc/, unidades: {
+      1: [
+        { t: 'Evaluación diagnóstica y reglamento del laboratorio', tipo: 'teoria', min: 60 },
+        { t: 'Arquitectura del PLC y ciclo de scan en el LOGO!', tipo: 'teoria', min: 120 },
+        { t: 'Matriz de sensores y actuadores según el tipo de E/S', tipo: 'teoria', min: 120 },
+        { t: 'Comparativa LOGO! vs S7-1200 vs Micro800', tipo: 'teoria', min: 120 },
+        { t: 'Pirámide de automatización y topologías de red', tipo: 'teoria', min: 120 },
+        { t: 'Los 5 protocolos industriales y cómo elegir uno', tipo: 'teoria', min: 120 },
+        { t: 'Introducción a redes: IP, máscara y switch (después del examen corto)', tipo: 'teoria', min: 60 },
+        { t: 'Entregable 1: reporte técnico de selección de PLC', tipo: 'practica', min: 120 },
+        { t: 'Diagrama eléctrico y de red con tabla de IP por estación', tipo: 'practica', min: 120 },
+        { t: 'Web Server del LOGO! y simulación (pase a hardware)', tipo: 'practica', min: 120 },
+        { t: 'Cableado, hoja de verificación firmada y rotación de 5 LOGO!', tipo: 'practica', min: 120 },
+        { t: 'Entregable 2: portafolio de integración a red', tipo: 'practica', min: 60 }
+      ],
+      2: [
+        { t: 'Lenguajes IEC 61131-3 y lógica booleana en LAD y FBD', tipo: 'teoria', min: 120 },
+        { t: 'Autoretención, relé RS y relé de impulsos', tipo: 'teoria', min: 120 },
+        { t: 'Cableado de entradas PNP/NPN, salidas de relé y protecciones', tipo: 'teoria', min: 120 },
+        { t: 'Enclavamientos y temporizadores (retardo a la conexión y a la desconexión)', tipo: 'teoria', min: 120 },
+        { t: 'Contadores y marcas', tipo: 'teoria', min: 120 },
+        { t: 'Señales analógicas, normalización y comparadores', tipo: 'teoria', min: 120 },
+        { t: 'Prueba, diagnóstico y lectura de GRAFCET', tipo: 'teoria', min: 120 },
+        { t: 'P1 Arranque-paro con autoretención', tipo: 'practica', min: 120 },
+        { t: 'P2 Inversión de giro con enclavamientos', tipo: 'practica', min: 120 },
+        { t: 'P3 Semáforo temporizado', tipo: 'practica', min: 120 },
+        { t: 'P4 Conteo de piezas en banda', tipo: 'practica', min: 120 },
+        { t: 'P5 Nivel de tanque con entrada analógica e histéresis', tipo: 'practica', min: 120 },
+        { t: 'Caso integrador: arranque-paro + semáforo + contador', tipo: 'practica', min: 180 }
+      ],
+      3: [
+        { t: 'Bloques UDF: reutilizar arranque-paro, semáforo y contador', tipo: 'teoria', min: 120 },
+        { t: 'Cómo pasar de la descripción de un proceso a la tabla de E/S', tipo: 'teoria', min: 120 },
+        { t: 'Llenado de tanque con alarma de nivel alto', tipo: 'practica', min: 120 },
+        { t: 'Banda transportadora con clasificación de piezas', tipo: 'practica', min: 120 },
+        { t: 'Estación de bombeo con alternancia de bombas', tipo: 'practica', min: 120 },
+        { t: 'Proyecto integrador de un proceso industrial', tipo: 'practica', min: 180 }
+      ]
+    } },
+    { patron: /calculo diferencial/, unidades: {
+      1: [
+        { t: 'Concepto de función, dominio y rango', tipo: 'teoria', min: 120 },
+        { t: 'Funciones lineales, cuadráticas y polinomiales', tipo: 'teoria', min: 120 },
+        { t: 'Funciones exponenciales, logarítmicas y trigonométricas', tipo: 'teoria', min: 120 },
+        { t: 'Operaciones y composición de funciones', tipo: 'teoria', min: 120 },
+        { t: 'Taller: modelar un fenómeno real con funciones', tipo: 'practica', min: 120 },
+        { t: 'Taller: graficar y comparar funciones con GeoGebra', tipo: 'practica', min: 120 }
+      ],
+      2: [
+        { t: 'Idea intuitiva de límite con tablas y gráficas', tipo: 'teoria', min: 120 },
+        { t: 'Límites algebraicos e indeterminaciones 0/0', tipo: 'teoria', min: 120 },
+        { t: 'Límites al infinito y asíntotas', tipo: 'teoria', min: 120 },
+        { t: 'Continuidad y tipos de discontinuidad', tipo: 'teoria', min: 120 },
+        { t: 'Taller de ejercicios de límites', tipo: 'practica', min: 120 }
+      ],
+      3: [
+        { t: 'La derivada como razón de cambio y pendiente', tipo: 'teoria', min: 120 },
+        { t: 'Reglas de derivación', tipo: 'teoria', min: 120 },
+        { t: 'Regla de la cadena', tipo: 'teoria', min: 120 },
+        { t: 'Derivadas de funciones trascendentes', tipo: 'teoria', min: 120 },
+        { t: 'Taller: velocidad y aceleración a partir de la posición', tipo: 'practica', min: 120 }
+      ],
+      4: [
+        { t: 'Máximos y mínimos con la primera derivada', tipo: 'teoria', min: 120 },
+        { t: 'Criterio de la segunda derivada y concavidad', tipo: 'teoria', min: 120 },
+        { t: 'Problemas de optimización en ingeniería', tipo: 'teoria', min: 120 },
+        { t: 'Razones de cambio relacionadas', tipo: 'teoria', min: 120 },
+        { t: 'Taller: optimizar el diseño de un tanque o una caja', tipo: 'practica', min: 120 }
+      ]
+    } }
+  ];
+
+  var est = {
+    materia: '', unidad: 1, tipo: 'teoria', tema: '', duracion: 120, notas: '', verNotas: false,
+    generando: false, inicio: 0, error: '',
+    clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
+    verAjuste: false, ajuste: '', guardando: false, verTodas: false,
+    lista: null, cargandoLista: false, errorLista: '',
+    ia: { estado: '?', origen: null, verCampo: false, guardando: false, error: '', sinRpc: false },
+    iniciado: false
+  };
+  var raiz = null, reloj = null;
+
+  // ------------------------------------------------------------------------------------------------- utilidades
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function clave(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+  function parrafos(t) { return esc(t).split(/\n{2,}/).map(function (p) { return '<p>' + p.replace(/\n/g, '<br>') + '</p>'; }).join(''); }
+  function bonito(t) {
+    var chicas = { de: 1, del: 1, la: 1, las: 1, los: 1, y: 1, en: 1, e: 1, a: 1, para: 1 };
+    return String(t || '').toLowerCase().split(/\s+/).map(function (p, i) {
+      if (i > 0 && chicas[p]) return p;
+      if (p === 'plc') return 'PLC';
+      if (p === 'plcs') return 'PLCs';
+      if (/^logo!?$/.test(p)) return 'LOGO!';
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    }).join(' ');
+  }
+  function duracionTxt(min) {
+    min = Number(min) || 0;
+    var h = Math.floor(min / 60), m = min % 60;
+    return h ? (h + ' h' + (m ? ' ' + m + ' min' : '')) : (m + ' min');
+  }
+  function sesion() { return window.FullStatusSupabase; }
+  function listo() { var s = sesion(); return !!(s && typeof s.rest === 'function' && typeof s.funcion === 'function'); }
+  function haySesion() { return listo() && sesion().haySesion(); }
+  function aviso(msg) { if (window.FullStatusUI && window.FullStatusUI.aviso) window.FullStatusUI.aviso(msg); }
+  function confirmar(msg, si, op) { if (window.FullStatusUI && window.FullStatusUI.confirmar) window.FullStatusUI.confirmar(msg, si, null, op); else if (window.confirm(msg)) si(); }
+  function sinSesionErr() { var e = new Error('Inicia sesión de administrador en «☁ Alumnos» para continuar.'); e.sinSesion = true; return e; }
+  function rest(ruta, op) { return sesion().rest(ruta, op).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+  function rpc(nombre, cuerpo) { return sesion().rpc(nombre, cuerpo).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+  function funcion(cuerpo) { return sesion().funcion(FUNCION, cuerpo).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+
+  function programas() {
+    var lista = [];
+    try { if (typeof window.FullStatusProgramasMateria === 'function') lista = window.FullStatusProgramasMateria() || []; } catch (e) { lista = []; }
+    return lista.filter(function (p) { return p && p.materia; });
+  }
+  function programaActual() {
+    var ps = programas(), k = clave(est.materia);
+    return ps.find(function (p) { return clave(p.materia) === k; }) || null;
+  }
+  function unidadesActuales() {
+    var p = programaActual();
+    if (p && p.unidades && p.unidades.length) return p.unidades;
+    return [1, 2, 3].map(function (n) { return { nombre: 'Unidad ' + n, titulo: '' }; });
+  }
+  function sugerencias() {
+    var k = clave(est.materia), s = SUGERENCIAS.find(function (x) { return x.patron.test(k); });
+    var lista = (s && s.unidades[est.unidad]) || [];
+    return lista.filter(function (x) { return x.tipo === est.tipo; });
+  }
+
+  // Lo que está en pantalla se guarda en el equipo: si se cambia de pestaña o se cierra la app no se pierde una clase
+  // que costó cupo de Gemini.
+  function guardarBorrador() {
+    try {
+      localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
+        materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, duracion: est.duracion, notas: est.notas,
+        clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes
+      }));
+    } catch (e) { /* sin espacio: no es grave */ }
+  }
+  function leerBorrador() {
+    try {
+      var b = JSON.parse(localStorage.getItem(CLAVE_BORRADOR) || 'null');
+      if (!b) return;
+      ['materia', 'tema', 'notas', 'modelo'].forEach(function (k) { if (typeof b[k] === 'string') est[k] = b[k]; });
+      if (b.tipo === 'practica' || b.tipo === 'teoria') est.tipo = b.tipo;
+      if (Number(b.unidad) > 0) est.unidad = Number(b.unidad);
+      if (Number(b.duracion) > 0) est.duracion = Number(b.duracion);
+      if (b.clase && typeof b.clase === 'object') { est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : []; }
+    } catch (e) { /* borrador dañado: se ignora */ }
+  }
+
+  // ------------------------------------------------------------------------------------------------- servidor
+  function revisarIA() {
+    if (!haySesion()) return Promise.resolve();
+    return funcion({ accion: 'estado' }).then(function (r) {
+      est.ia.estado = r && r.configurada ? 'si' : 'no'; est.ia.origen = (r && r.origen) || null; pintar();
+    }, function (e) {
+      // Si la función aún no existe o falla, no se bloquea el formulario: al generar se verá el error real.
+      if (e && e.sinSesion) return;
+      est.ia.estado = '?'; pintar();
+    });
+  }
+  function cargarLista() {
+    if (!haySesion()) return Promise.resolve();
+    est.cargandoLista = true; est.errorLista = ''; pintar();
+    return rest('clases_ia?select=id,materia,unidad,tipo,titulo,tema,duracion_min,modelo,creado_en,actualizado_en&order=materia.asc,unidad.asc,creado_en.asc')
+      .then(function (filas) { est.lista = Array.isArray(filas) ? filas : []; }, function (e) { est.errorLista = (e && e.message) || 'No se pudieron leer tus clases.'; })
+      .then(function () { est.cargandoLista = false; pintar(); });
+  }
+
+  function generar() {
+    if (est.generando) return;
+    if (!est.materia) { est.error = 'Elige la materia.'; pintar(); return; }
+    if (!est.tema.trim()) { est.error = 'Escribe el tema de la clase o toca una sugerencia.'; pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); return; }
+    var siga = function () {
+      var u = unidadesActuales()[est.unidad - 1] || {};
+      var meta = { materia: est.materia, unidad: est.unidad, unidad_titulo: u.titulo || '', tipo: est.tipo, tema: est.tema.trim(), duracion_min: est.duracion, notas: est.notas.trim() };
+      est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
+      funcion(Object.assign({ accion: 'generar' }, meta)).then(function (r) {
+        est.clase = r.clase; est.meta = meta; est.id = null; est.guardada = false; est.modelo = r.modelo || ''; est.ajustes = [];
+        est.verAjuste = false; est.ajuste = '';
+        guardarBorrador();
+      }, function (e) { manejarError(e); }).then(function () {
+        est.generando = false; pararReloj(); pintar();
+        var res = document.getElementById('clsResultado');
+        if (est.clase && res && document.documentElement.classList.contains('vista-celular')) res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    };
+    if (est.clase && !est.guardada) confirmar('La clase que tienes en pantalla no está guardada. ¿Preparar otra de todos modos?', siga);
+    else siga();
+  }
+  function ajustar(instruccion) {
+    instruccion = String(instruccion || '').trim();
+    if (!instruccion || !est.clase || est.generando) return;
+    var meta = Object.assign({}, est.meta || {});
+    est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
+    funcion(Object.assign({ accion: 'ajustar', clase: est.clase, instruccion: instruccion }, meta)).then(function (r) {
+      est.clase = r.clase; est.modelo = r.modelo || est.modelo; est.guardada = false; est.ajustes = (est.ajustes || []).concat([instruccion]).slice(-20);
+      est.verAjuste = false; est.ajuste = '';
+      guardarBorrador();
+      aviso('Listo: cambio aplicado. Guárdala si te gusta.');
+    }, function (e) { manejarError(e); }).then(function () { est.generando = false; pararReloj(); pintar(); });
+  }
+  function manejarError(e) {
+    if (e && e.sinSesion) { est.error = e.message; return; }
+    if (e && e.codigo === 'falta_clave') { est.ia.estado = 'no'; est.error = ''; return; }
+    est.error = (e && e.message) || 'No se pudo preparar la clase. Vuelve a intentar.';
+    if (/no es válida/.test(est.error)) { est.ia.estado = 'no'; est.ia.verCampo = true; }
+  }
+  function guardar() {
+    if (!est.clase || est.guardando) return;
+    var m = est.meta || {};
+    var fila = {
+      materia: m.materia || est.materia, unidad: Number(m.unidad) || est.unidad, tipo: est.clase.tipo === 'practica' ? 'practica' : 'teoria',
+      titulo: String(est.clase.titulo || m.tema || 'Clase').slice(0, 200), tema: m.tema || null,
+      duracion_min: Math.max(10, Math.min(600, Number(est.clase.duracion_min) || Number(m.duracion_min) || 60)),
+      contenido: est.clase, ajustes: est.ajustes || [], modelo: est.modelo || null
+    };
+    est.guardando = true; pintar();
+    var p = est.id
+      ? rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: fila })
+      : rest('clases_ia', { method: 'POST', headers: { Prefer: 'return=representation' }, body: fila });
+    p.then(function (filas) {
+      var f = Array.isArray(filas) ? filas[0] : filas;
+      if (f && f.id) est.id = f.id;
+      est.guardada = true; guardarBorrador();
+      aviso('Clase guardada en «Mis clases».');
+      return cargarLista();
+    }, function (e) { aviso((e && e.message) || 'No se pudo guardar la clase.'); })
+      .then(function () { est.guardando = false; pintar(); });
+  }
+  function abrir(id) {
+    var siga = function () {
+      rest('clases_ia?id=eq.' + encodeURIComponent(id) + '&select=*').then(function (filas) {
+        var f = Array.isArray(filas) ? filas[0] : null;
+        if (!f) { aviso('Esa clase ya no existe.'); return cargarLista(); }
+        est.clase = f.contenido; est.id = f.id; est.guardada = true; est.modelo = f.modelo || ''; est.ajustes = Array.isArray(f.ajustes) ? f.ajustes : [];
+        est.meta = { materia: f.materia, unidad: f.unidad, unidad_titulo: (unidadDe(f.materia, f.unidad) || {}).titulo || '', tipo: f.tipo, tema: f.tema || f.titulo, duracion_min: f.duracion_min, notas: '' };
+        est.verAjuste = false; est.error = '';
+        guardarBorrador(); pintar();
+        var res = document.getElementById('clsResultado');
+        if (res && document.documentElement.classList.contains('vista-celular')) res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, function (e) { aviso((e && e.message) || 'No se pudo abrir la clase.'); });
+    };
+    if (est.clase && !est.guardada && String(est.id) !== String(id)) confirmar('La clase que tienes en pantalla no está guardada. ¿Abrir otra de todos modos?', siga);
+    else siga();
+  }
+  function unidadDe(materia, n) {
+    var p = programas().find(function (x) { return clave(x.materia) === clave(materia); });
+    return p && p.unidades ? p.unidades[n - 1] : null;
+  }
+  function eliminar() {
+    if (!est.id) return;
+    var titulo = (est.clase && est.clase.titulo) || 'esta clase';
+    confirmar('¿Eliminar «' + titulo + '» de tus clases? No se puede deshacer.', function () {
+      rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'DELETE' }).then(function () {
+        est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = [];
+        guardarBorrador(); aviso('Clase eliminada.');
+        return cargarLista();
+      }, function (e) { aviso((e && e.message) || 'No se pudo eliminar.'); }).then(pintar);
+    }, { seguro: true });
+  }
+  function nueva() {
+    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
+    if (est.clase && !est.guardada) confirmar('La clase en pantalla no está guardada. ¿Empezar otra?', siga);
+    else siga();
+  }
+  function guardarClaveIA() {
+    var input = document.getElementById('clsClave');
+    var valor = input ? input.value.trim() : '';
+    if (!valor) { est.ia.error = 'Pega la clave que copiaste de Google AI Studio.'; pintar(); return; }
+    est.ia.guardando = true; est.ia.error = ''; pintar();
+    rpc('ia_clave_gemini_guardar', { p_clave: valor }).then(function () {
+      est.ia.verCampo = false; est.ia.sinRpc = false;
+      aviso('Gemini conectado.');
+      return revisarIA();
+    }, function (e) {
+      var m = (e && e.message) || '';
+      if (/ia_clave_gemini_guardar|function|schema cache|404/i.test(m)) { est.ia.sinRpc = true; est.ia.error = ''; }
+      else est.ia.error = m || 'No se pudo guardar la clave.';
+    }).then(function () { est.ia.guardando = false; pintar(); });
+  }
+
+  function empezarReloj() {
+    pararReloj();
+    reloj = setInterval(function () {
+      var el = document.getElementById('clsSeg');
+      if (!el) return;
+      el.textContent = Math.round((Date.now() - est.inicio) / 1000) + ' s';
+    }, 1000);
+  }
+  function pararReloj() { if (reloj) { clearInterval(reloj); reloj = null; } }
+
+  // ------------------------------------------------------------------------------------------------- texto para copiar
+  function textoPlano(c, m) {
+    var L = [];
+    function lista(t, arr) { if (arr && arr.length) { L.push('', t.toUpperCase()); arr.forEach(function (x) { L.push('- ' + x); }); } }
+    L.push(c.titulo || '');
+    L.push((c.tipo === 'practica' ? 'Práctica' : 'Teoría') + ' · ' + (m && m.materia ? bonito(m.materia) + ' · ' : '') + 'Unidad ' + ((m && m.unidad) || '') + ' · ' + duracionTxt(c.duracion_min));
+    if (c.objetivo) L.push('', 'Objetivo: ' + c.objetivo);
+    if (c.resumen) L.push(c.resumen);
+    lista('Verifica antes de la clase', c.verificar);
+    if (c.momentos && c.momentos.length) { L.push('', 'CÓMO VA LA CLASE'); c.momentos.forEach(function (x) { L.push('- ' + x.nombre + ' (' + x.minutos + ' min). Tú: ' + x.docente + ' Alumnos: ' + x.alumnos); }); }
+    lista('Materiales', c.materiales);
+    lista('Seguridad', c.seguridad);
+    if (c.explicacion && c.explicacion.length) { L.push('', 'EXPLICACIÓN'); c.explicacion.forEach(function (x) { L.push('', x.subtitulo, x.texto); }); }
+    lista('Ejemplos', c.ejemplos);
+    if (c.tabla_es && c.tabla_es.length) { L.push('', 'TABLA DE E/S'); c.tabla_es.forEach(function (x) { L.push('- ' + x.direccion + ' | ' + x.tipo + ' | ' + x.dispositivo); }); }
+    if (c.pasos && c.pasos.length) { L.push('', 'PASOS PARA LOS ALUMNOS'); c.pasos.forEach(function (x, i) { L.push((i + 1) + '. ' + x.titulo + ': ' + x.detalle); }); }
+    if (c.solucion && c.solucion.length) { L.push('', 'SOLUCIÓN'); c.solucion.forEach(function (x) { L.push('', x.lenguaje, x.texto); }); }
+    lista('Pase a hardware (revisar en el simulador)', c.pase_hardware);
+    lista('Errores comunes', c.errores_comunes);
+    if (c.actividad && (c.actividad.instrucciones || c.actividad.entregable)) { L.push('', 'ACTIVIDAD', c.actividad.instrucciones || ''); if (c.actividad.entregable) L.push('Entregable: ' + c.actividad.entregable); }
+    if (c.lista_cotejo && c.lista_cotejo.length) { L.push('', 'LISTA DE COTEJO'); c.lista_cotejo.forEach(function (x) { L.push('- ' + x.criterio + ' (' + x.puntos + ' pts)'); }); }
+    lista('Preguntas de cierre', c.preguntas_cierre);
+    lista('Para ti', c.tips_docente);
+    return L.join('\n');
+  }
+  function copiar() {
+    if (!est.clase) return;
+    var texto = textoPlano(est.clase, est.meta);
+    var hecho = function () { aviso('Clase copiada. Pégala en Word, Docs o donde la necesites.'); };
+    var respaldo = function () {
+      var ta = document.createElement('textarea'); ta.value = texto; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) hecho(); else aviso('No se pudo copiar en este equipo.');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(hecho, respaldo); else respaldo();
+  }
+
+  // ------------------------------------------------------------------------------------------------- dibujo
+  var ICONO = {
+    chispa: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/><path d="M19 17v4M17 19h4"/></svg>',
+    alerta: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+    escudo: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    foco: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>',
+    palomita: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+  };
+
+  function chipTipo(tipo) { return tipo === 'practica' ? '<span class="cls-tipo t-practica">Práctica</span>' : '<span class="cls-tipo t-teoria">Teoría</span>'; }
+  function ul(arr, clase) { return '<ul' + (clase ? ' class="' + clase + '"' : '') + '>' + arr.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; }
+  function seccion(titulo, cuerpo, clase, icono) {
+    return '<section class="cls-sec' + (clase ? ' ' + clase : '') + '"><h3>' + (icono || '') + esc(titulo) + '</h3>' + cuerpo + '</section>';
+  }
+
+  function htmlSesion() {
+    if (!listo()) return '<div class="card"><p class="cls-error">Falta cargar supabase-asistencias.js antes que supabase-clases.js (revisa index.html).</p></div>';
+    return '<div class="card cls-sesion"><h2>Prepara tus clases con Gemini</h2>' +
+      '<p>Inicia sesión con tu cuenta de administrador (la misma de «☁ Alumnos») para generar y guardar clases.</p>' +
+      '<div class="row"><button class="btn" data-acc="sesion">Iniciar sesión</button><button class="btn secondary" data-acc="refrescar">Ya inicié sesión</button></div></div>';
+  }
+
+  function htmlClaveIA() {
+    var ia = est.ia;
+    var h = '<div class="cls-clave">' +
+      '<h3>Conecta Gemini (gratis)</h3>' +
+      '<ol><li>Entra a <a href="https://aistudio.google.com/" target="_blank" rel="noopener">aistudio.google.com</a> con tu cuenta de Google.</li>' +
+      '<li>Toca «Get API key» y después «Create API key». Copia la clave.</li>' +
+      '<li>Pégala aquí:</li></ol>' +
+      '<div class="cls-clave-fila"><input type="password" id="clsClave" placeholder="Pega tu clave de Gemini" autocomplete="off" spellcheck="false">' +
+      '<button class="btn" data-acc="guardarClave"' + (ia.guardando ? ' disabled' : '') + '>' + (ia.guardando ? 'Guardando…' : 'Guardar') + '</button></div>' +
+      (ia.error ? '<p class="cls-error">' + esc(ia.error) + '</p>' : '') +
+      (ia.sinRpc ? '<p class="cls-error">Todavía no se puede guardar desde aquí. Por ahora guárdala en Supabase → Edge Functions → Secrets con el nombre GEMINI_API_KEY.</p>' : '') +
+      '<p class="cls-nota">Queda guardada en tu Supabase y sirve en Windows y en el celular. No la pegues en ningún chat.</p>';
+    if (ia.estado === 'si') h += '<button class="link-sutil cls-link" data-acc="cancelarClave">Cancelar</button>';
+    return h + '</div>';
+  }
+
+  function htmlFormulario() {
+    var ps = programas();
+    var opMat = (est.materia ? '' : '<option value="">Elige la materia</option>') + ps.map(function (p) {
+      return '<option value="' + esc(p.materia) + '"' + (clave(p.materia) === clave(est.materia) ? ' selected' : '') + '>' + esc(bonito(p.materia)) + '</option>';
+    }).join('');
+    var opUni = unidadesActuales().map(function (u, i) {
+      var n = i + 1;
+      return '<option value="' + n + '"' + (n === est.unidad ? ' selected' : '') + '>' + esc(u.nombre || ('Unidad ' + n)) + (u.titulo ? ' · ' + esc(u.titulo) : '') + '</option>';
+    }).join('');
+    var sug = sugerencias();
+    var h = '<div class="card cls-form"><h2>Preparar una clase</h2>';
+    h += '<div class="cls-seg" role="group" aria-label="Tipo de clase">' +
+      '<button type="button" data-tipo="teoria" aria-pressed="' + (est.tipo === 'teoria') + '"' + (est.tipo === 'teoria' ? ' class="act"' : '') + '>Teoría</button>' +
+      '<button type="button" data-tipo="practica" aria-pressed="' + (est.tipo === 'practica') + '"' + (est.tipo === 'practica' ? ' class="act"' : '') + '>Práctica</button></div>';
+    h += '<div class="field"><label for="clsMateria">Materia</label><select id="clsMateria">' + opMat + '</select></div>';
+    h += '<div class="field"><label for="clsUnidad">Unidad</label><select id="clsUnidad">' + opUni + '</select></div>';
+    h += '<div class="field"><label for="clsTema">Tema</label><input type="text" id="clsTema" maxlength="300" value="' + esc(est.tema) + '" placeholder="' + (est.tipo === 'practica' ? 'Ej. P1 Arranque-paro con autoretención' : 'Ej. Ciclo de scan del PLC') + '"></div>';
+    if (sug.length) {
+      // Se ven 4; las demás con «+ N más» (en el celular 12 sugerencias empujaban el botón hasta abajo).
+      var elegida = sug.findIndex(function (s) { return clave(s.t) === clave(est.tema); });
+      var verTodas = est.verTodas || elegida >= 4 || sug.length <= 5;
+      h += '<div class="cls-sug" aria-label="Sugerencias del plan de la unidad">' + sug.map(function (s, i) {
+        if (!verTodas && i >= 4) return '';
+        return '<button type="button" class="cls-sug-b' + (i === elegida ? ' act' : '') + '" data-sug="' + i + '">' + esc(s.t) + '</button>';
+      }).join('') + (verTodas ? '' : '<button type="button" class="cls-sug-mas" data-acc="verTodas">+ ' + (sug.length - 4) + ' más</button>') + '</div>';
+    }
+    h += '<div class="field"><span class="cls-etq">Duración</span><div class="cls-seg cls-dur" role="group" aria-label="Duración">' + [60, 120, 180].map(function (m) {
+      return '<button type="button" data-dur="' + m + '" aria-pressed="' + (est.duracion === m) + '"' + (est.duracion === m ? ' class="act"' : '') + '>' + duracionTxt(m) + '</button>';
+    }).join('') + '</div></div>';
+    if (est.verNotas || est.notas) {
+      h += '<div class="field"><label for="clsNotas">Indicaciones para Gemini (opcional)</label><textarea id="clsNotas" rows="3" maxlength="1500" placeholder="Ej. Mis alumnos ya vieron el arranque-paro; incluye un reto extra para los que terminen antes.">' + esc(est.notas) + '</textarea></div>';
+    } else {
+      h += '<button type="button" class="link-sutil cls-link" data-acc="notas">+ Agregar indicaciones para Gemini</button>';
+    }
+    if (est.ia.estado === 'no' || est.ia.verCampo) {
+      h += htmlClaveIA();
+    } else {
+      h += '<button class="btn cls-generar" id="clsGenerar" data-acc="generar"' + (est.generando ? ' disabled' : '') + '>' + ICONO.chispa +
+        (est.generando ? '<span>Preparando… <span id="clsSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span></span>' : '<span>Generar con Gemini</span>') + '</button>';
+      if (est.error && !est.clase) h += '<p class="cls-error">' + esc(est.error) + '</p>';
+      h += '<p class="cls-nota">A Gemini solo se envía el tema. Nunca datos de alumnos.' +
+        (est.ia.estado === 'si' && est.ia.origen === 'app' ? ' <button class="link-sutil cls-link" data-acc="cambiarClave">Cambiar clave</button>' : '') + '</p>';
+    }
+    return h + '</div>';
+  }
+
+  function htmlMias() {
+    var h = '<div class="card cls-mias"><h2>Mis clases' + (est.lista && est.lista.length ? ' <span class="cls-cuenta">' + est.lista.length + '</span>' : '') + '</h2>';
+    if (est.cargandoLista && !est.lista) return h + '<p class="cls-nota">Cargando…</p></div>';
+    if (est.errorLista) return h + '<p class="cls-error">' + esc(est.errorLista) + '</p><button class="btn secondary" data-acc="recargar">Reintentar</button></div>';
+    if (!est.lista || !est.lista.length) return h + '<p class="cls-vacio">Las clases que guardes aparecen aquí, en Windows y en el celular.</p></div>';
+    var grupos = {}, orden = [];
+    est.lista.forEach(function (f) {
+      var k = clave(f.materia) + '|' + f.unidad;
+      if (!grupos[k]) { grupos[k] = { materia: f.materia, unidad: f.unidad, filas: [] }; orden.push(k); }
+      grupos[k].filas.push(f);
+    });
+    orden.forEach(function (k) {
+      var g = grupos[k], u = unidadDe(g.materia, g.unidad);
+      h += '<h3 class="cls-grupo">' + esc(bonito(g.materia)) + ' · Unidad ' + esc(g.unidad) + (u && u.titulo ? '<span>' + esc(u.titulo) + '</span>' : '') + '</h3>';
+      h += '<div class="cls-items">' + g.filas.map(function (f) {
+        var act = est.id && String(est.id) === String(f.id);
+        return '<button type="button" class="cls-item' + (act ? ' act' : '') + '" data-abrir="' + esc(f.id) + '">' + chipTipo(f.tipo) +
+          '<span class="cls-it-tit">' + esc(f.titulo) + '</span><span class="cls-it-dur">' + esc(duracionTxt(f.duracion_min)) + '</span></button>';
+      }).join('') + '</div>';
+    });
+    return h + '</div>';
+  }
+
+  function htmlClase() {
+    var c = est.clase, m = est.meta || {};
+    if (est.generando && !c) {
+      return '<div class="card cls-espera"><div class="cls-pulso">' + ICONO.chispa + '</div><h2>Gemini está preparando tu clase</h2><p>Tarda entre 20 segundos y un minuto. Puedes seguir en otra pestaña: aquí la encuentras.</p></div>';
+    }
+    if (!c) {
+      return '<div class="card cls-vacia"><h2>Tu clase aparece aquí</h2>' +
+        '<p>Elige la unidad, el tipo y el tema, y toca «Generar con Gemini». Te prepara los tiempos, la explicación, la actividad, la evaluación y consejos solo para ti.</p>' +
+        '<p class="cls-nota">Revísala siempre antes de usarla: Gemini puede equivocarse con datos técnicos. Lo dudoso lo marca en «Verifica antes de la clase».</p></div>';
+    }
+    var h = '<article class="card cls-clase">';
+    h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
+      '<h2>' + esc(c.titulo) + '</h2>' + (c.objetivo ? '<p class="cls-obj">' + esc(c.objetivo) + '</p>' : '') + (c.resumen ? '<p class="cls-res">' + esc(c.resumen) + '</p>' : '') + '</header>';
+    h += '<div class="cls-acciones">' +
+      (est.guardada ? '<span class="cls-guardada">' + ICONO.palomita + 'Guardada</span>' : '<button class="btn cls-guardar" data-acc="guardar"' + (est.guardando || est.generando ? ' disabled' : '') + '>' + (est.guardando ? 'Guardando…' : (est.id ? 'Guardar cambios' : 'Guardar')) + '</button>') +
+      '<button class="btn secondary" data-acc="verAjuste"' + (est.generando ? ' disabled' : '') + '>Ajustar</button>' +
+      '<button class="btn secondary" data-acc="copiar">Copiar</button>' +
+      '<button class="btn secondary" data-acc="nueva">Nueva</button></div>';
+    if (est.generando) h += '<p class="cls-ajustando">' + ICONO.chispa + 'Gemini está aplicando el cambio… <span id="clsSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span></p>';
+    else if (est.verAjuste) {
+      h += '<div class="cls-ajuste"><label for="clsAjuste">¿Qué le cambio?</label>' +
+        '<div class="cls-sug">' + ['Hazla más corta', 'Agrega más ejemplos', 'Hazla más sencilla', 'Más práctica, menos explicación', 'Agrega 5 preguntas de examen con respuesta'].map(function (t) {
+          return '<button type="button" class="cls-sug-b" data-ajuste-rapido="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>' +
+        '<textarea id="clsAjuste" rows="2" maxlength="1000" placeholder="Escribe el cambio con tus palabras">' + esc(est.ajuste) + '</textarea>' +
+        '<div class="row"><button class="btn" data-acc="aplicarAjuste">Aplicar cambio</button><button class="btn secondary" data-acc="cerrarAjuste">Cancelar</button></div></div>';
+    }
+    if (est.error) h += '<p class="cls-error">' + esc(est.error) + '</p>';
+
+    if (c.verificar && c.verificar.length) h += seccion('Verifica antes de la clase', ul(c.verificar), 'cls-verificar', ICONO.alerta);
+    if (c.momentos && c.momentos.length) {
+      var total = c.momentos.reduce(function (s, x) { return s + (Number(x.minutos) || 0); }, 0);
+      h += seccion('Cómo va la clase', '<ol class="cls-tiempos">' + c.momentos.map(function (x) {
+        return '<li><span class="cls-min">' + esc(x.minutos) + ' min</span><div><strong>' + esc(x.nombre) + '</strong>' +
+          (x.docente ? '<p><b>Tú:</b> ' + esc(x.docente) + '</p>' : '') + (x.alumnos ? '<p><b>Alumnos:</b> ' + esc(x.alumnos) + '</p>' : '') + '</div></li>';
+      }).join('') + '</ol>' + (total && total !== Number(c.duracion_min) ? '<p class="cls-nota">Los tiempos suman ' + total + ' min.</p>' : ''));
+    }
+    if (c.materiales && c.materiales.length) h += seccion('Materiales', ul(c.materiales));
+    if (c.seguridad && c.seguridad.length) h += seccion('Seguridad', ul(c.seguridad), 'cls-seguridad', ICONO.escudo);
+    if (c.explicacion && c.explicacion.length) h += seccion(c.tipo === 'practica' ? 'Lo que explicas antes' : 'Explicación', c.explicacion.map(function (x) {
+      return '<div class="cls-exp"><h4>' + esc(x.subtitulo) + '</h4>' + parrafos(x.texto) + '</div>'; }).join(''));
+    if (c.ejemplos && c.ejemplos.length) h += seccion('Ejemplos', c.ejemplos.map(function (x) { return '<div class="cls-ej">' + parrafos(x) + '</div>'; }).join(''));
+    if (c.tabla_es && c.tabla_es.length) h += seccion('Tabla de entradas y salidas', '<div class="cls-tabla"><table><thead><tr><th>Dirección</th><th>Tipo</th><th>Dispositivo</th></tr></thead><tbody>' +
+      c.tabla_es.map(function (x) { return '<tr><td><b>' + esc(x.direccion) + '</b></td><td>' + esc(x.tipo) + '</td><td>' + esc(x.dispositivo) + '</td></tr>'; }).join('') + '</tbody></table></div>');
+    if (c.pasos && c.pasos.length) h += seccion('Pasos para los alumnos', '<ol class="cls-pasos">' + c.pasos.map(function (x) {
+      return '<li><strong>' + esc(x.titulo) + '</strong>' + parrafos(x.detalle) + '</li>'; }).join('') + '</ol>');
+    if (c.solucion && c.solucion.length) h += seccion('Solución', c.solucion.map(function (x) {
+      // Un diagrama hecho con caracteres (--[ I1 ]--, |) no se parte en renglones: se recorre de lado.
+      var arte = /--|\|/.test(x.texto);
+      return '<div class="cls-sol"><h4>' + esc(x.lenguaje) + '</h4><pre' + (arte ? ' class="cls-arte"' : '') + '>' + esc(x.texto) + '</pre></div>'; }).join(''));
+    if (c.pase_hardware && c.pase_hardware.length) h += seccion('Pase a hardware: revisar en el simulador', '<ul class="cls-check">' + c.pase_hardware.map(function (x) {
+      return '<li>' + ICONO.palomita + '<span>' + esc(x) + '</span></li>'; }).join('') + '</ul>');
+    if (c.errores_comunes && c.errores_comunes.length) h += seccion('Errores comunes', ul(c.errores_comunes));
+    if (c.actividad && (c.actividad.instrucciones || c.actividad.entregable)) h += seccion('Actividad', parrafos(c.actividad.instrucciones || '') +
+      (c.actividad.entregable ? '<p class="cls-entregable"><b>Entregable:</b> ' + esc(c.actividad.entregable) + '</p>' : ''));
+    if (c.lista_cotejo && c.lista_cotejo.length) {
+      var suma = c.lista_cotejo.reduce(function (s, x) { return s + (Number(x.puntos) || 0); }, 0);
+      h += seccion('Lista de cotejo', '<div class="cls-tabla"><table><thead><tr><th>Criterio</th><th class="num">Puntos</th></tr></thead><tbody>' +
+        c.lista_cotejo.map(function (x) { return '<tr><td>' + esc(x.criterio) + '</td><td class="num">' + esc(x.puntos) + '</td></tr>'; }).join('') +
+        '</tbody><tfoot><tr><td>Total</td><td class="num">' + suma + '</td></tr></tfoot></table></div>' +
+        (suma !== 100 ? '<p class="cls-nota">Suma ' + suma + ' puntos: pídele «ajusta la lista de cotejo a 100 puntos».</p>' : ''));
+    }
+    if (c.preguntas_cierre && c.preguntas_cierre.length) h += seccion('Preguntas de cierre', ul(c.preguntas_cierre));
+    if (c.tips_docente && c.tips_docente.length) h += seccion('Para ti', ul(c.tips_docente), 'cls-tips', ICONO.foco);
+    h += '<p class="cls-pie">Preparada con Gemini' + (est.modelo ? ' (' + esc(est.modelo) + ')' : '') + (est.ajustes && est.ajustes.length ? ' · ' + est.ajustes.length + (est.ajustes.length === 1 ? ' ajuste' : ' ajustes') : '') + '. Revísala antes de usarla en clase.</p>';
+    if (est.id) h += '<button type="button" class="cls-borrar" data-acc="eliminar">Eliminar de mis clases</button>';
+    return h + '</article>';
+  }
+
+  function pintar() {
+    if (!raiz || !document.body.contains(raiz)) return;
+    // Lo que se está escribiendo no se pierde al redibujar.
+    var a = document.activeElement, idFoco = a && raiz.contains(a) ? a.id : '', sel = null;
+    if (idFoco && typeof a.selectionStart === 'number') { try { sel = [a.selectionStart, a.selectionEnd]; } catch (e) { sel = null; } }
+    if (!haySesion()) { raiz.innerHTML = htmlSesion(); return; }
+    raiz.innerHTML = '<div class="cls-grid"><div class="cls-izq">' + htmlFormulario() + htmlMias() + '</div><div class="cls-der" id="clsResultado">' + htmlClase() + '</div></div>';
+    if (idFoco) {
+      var el = document.getElementById(idFoco);
+      if (el) { el.focus(); if (sel && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* nada */ } } }
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------- eventos
+  function alClic(ev) {
+    var b = ev.target.closest('button, a');
+    if (!b || !raiz.contains(b)) return;
+    if (b.hasAttribute('data-tipo')) { est.tipo = b.getAttribute('data-tipo'); est.verTodas = false; guardarBorrador(); pintar(); return; }
+    if (b.hasAttribute('data-dur')) { est.duracion = Number(b.getAttribute('data-dur')); guardarBorrador(); pintar(); return; }
+    if (b.hasAttribute('data-sug')) {
+      var s = sugerencias()[Number(b.getAttribute('data-sug'))];
+      if (s) { est.tema = s.t; est.duracion = s.min; est.error = ''; guardarBorrador(); pintar(); }
+      return;
+    }
+    if (b.hasAttribute('data-abrir')) { abrir(b.getAttribute('data-abrir')); return; }
+    if (b.hasAttribute('data-ajuste-rapido')) { ajustar(b.getAttribute('data-ajuste-rapido')); return; }
+    var acc = b.getAttribute('data-acc');
+    if (!acc) return;
+    if (acc === 'generar') generar();
+    else if (acc === 'verTodas') { est.verTodas = true; pintar(); }
+    else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('clsNotas'); if (n) n.focus(); }
+    else if (acc === 'guardar') guardar();
+    else if (acc === 'verAjuste') { est.verAjuste = true; pintar(); var t = document.getElementById('clsAjuste'); if (t) t.focus(); }
+    else if (acc === 'cerrarAjuste') { est.verAjuste = false; pintar(); }
+    else if (acc === 'aplicarAjuste') { var ta = document.getElementById('clsAjuste'); ajustar(ta ? ta.value : est.ajuste); }
+    else if (acc === 'copiar') copiar();
+    else if (acc === 'nueva') nueva();
+    else if (acc === 'eliminar') eliminar();
+    else if (acc === 'guardarClave') guardarClaveIA();
+    else if (acc === 'cambiarClave') { est.ia.verCampo = true; est.ia.error = ''; pintar(); }
+    else if (acc === 'cancelarClave') { est.ia.verCampo = false; est.ia.error = ''; pintar(); }
+    else if (acc === 'recargar') cargarLista();
+    else if (acc === 'sesion') sesion().abrir();
+    else if (acc === 'refrescar') { est.iniciado = false; montar(raiz.parentNode); }
+  }
+  function alEscribir(ev) {
+    var t = ev.target;
+    if (t.id === 'clsTema') { est.tema = t.value; guardarBorrador(); var marcar = raiz.querySelectorAll('.cls-sug-b[data-sug]'); var lista = sugerencias(); marcar.forEach(function (b) { var s = lista[Number(b.getAttribute('data-sug'))]; b.classList.toggle('act', !!s && clave(s.t) === clave(t.value)); }); }
+    else if (t.id === 'clsNotas') { est.notas = t.value; guardarBorrador(); }
+    else if (t.id === 'clsAjuste') est.ajuste = t.value;
+  }
+  function alCambiar(ev) {
+    var t = ev.target;
+    if (t.id === 'clsMateria') { est.materia = t.value; est.unidad = 1; est.verTodas = false; guardarBorrador(); pintar(); }
+    else if (t.id === 'clsUnidad') { est.unidad = Number(t.value) || 1; est.verTodas = false; guardarBorrador(); pintar(); }
+  }
+  function alTecla(ev) {
+    if (ev.key !== 'Enter') return;
+    if (ev.target.id === 'clsTema') { ev.preventDefault(); generar(); }
+    else if (ev.target.id === 'clsClave') { ev.preventDefault(); guardarClaveIA(); }
+  }
+
+  function montar(panel) {
+    if (!panel) return;
+    if (!est.iniciado) {
+      leerBorrador();
+      var ps = programas();
+      // Materia: la del borrador si sigue existiendo; si no, la primera del programa (PLC).
+      if (!est.materia || !ps.some(function (p) { return clave(p.materia) === clave(est.materia); })) est.materia = ps.length ? ps[0].materia : '';
+      if (est.unidad > unidadesActuales().length) est.unidad = 1;
+    }
+    raiz = document.createElement('div');
+    raiz.className = 'cls';
+    raiz.addEventListener('click', alClic);
+    raiz.addEventListener('input', alEscribir);
+    raiz.addEventListener('change', alCambiar);
+    raiz.addEventListener('keydown', alTecla);
+    panel.innerHTML = '';
+    panel.appendChild(raiz);
+    pintar();
+    if (!est.iniciado && haySesion()) {
+      est.iniciado = true;
+      revisarIA();
+      cargarLista();
+    } else if (est.generando) empezarReloj();
+  }
+
+  window.FullStatusClases = { montar: montar, _estado: est, _textoPlano: textoPlano };
+})();

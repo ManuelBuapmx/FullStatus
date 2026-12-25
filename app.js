@@ -664,6 +664,11 @@
       if(window.FullStatusExamenes) window.FullStatusExamenes.montar(panel);
       else panel.innerHTML = '<div class="card"><p class="empty">Falta cargar supabase-examenes.js (revisa index.html).</p></div>';
     }
+    // PRISMAL MESH (25/dic/2026): Clases (teoría y prácticas con Gemini): la dibuja supabase-clases.js.
+    else if(currentTab === "clases"){
+      if(window.FullStatusClases) window.FullStatusClases.montar(panel);
+      else panel.innerHTML = '<div class="card"><p class="empty">Falta cargar supabase-clases.js (revisa index.html).</p></div>';
+    }
     else panel.innerHTML = renderHistorial();
     attachHandlers();
     pintarEncabezado();
@@ -678,7 +683,7 @@
   function pintarEncabezado(){
     var caja = document.getElementById("grupoGlobal"), sel = document.getElementById("selGrupoGlobal");
     if(!caja || !sel) return;
-    var usaGrupo = state.grupos.length > 0 && currentTab !== "resultados" && currentTab !== "examenes";
+    var usaGrupo = state.grupos.length > 0 && currentTab !== "resultados" && currentTab !== "examenes" && currentTab !== "clases";
     caja.hidden = !usaGrupo;
     if(!usaGrupo) return;
     var html = "";
@@ -3563,6 +3568,26 @@
   // "examen" va en null mientras no se capture, para que el alumno vea la unidad como incompleta.
   // Solo lectura: la usa supabase-examenes.js para la lista desplegable de materias. Devuelve los
   // nombres de materia distintos de los grupos de la escuela a la vista (sin repetir, ordenados).
+  // PRISMAL MESH (25/dic/2026): para la pestaña Clases (supabase-clases.js): las materias con su programa (unidades con
+  // título) y, después, las materias de los grupos que no tengan programa cargado (con sus propias unidades).
+  window.FullStatusProgramasMateria = function(){
+    var lista = PROGRAMAS_MATERIA.map(function(p){
+      return {materia: p.materia, unidades: p.unidades.map(function(u){ return {nombre: u.nombre, titulo: u.titulo, desde: u.desde, hasta: u.hasta}; })};
+    });
+    var vistos = {};
+    lista.forEach(function(p){ vistos[claveTexto(p.materia)] = true; });
+    state.grupos.forEach(function(g){
+      var m = (g.materia || "").trim(), k = claveTexto(m);
+      if(!m || vistos[k] || programaDeMateria(m)) return;
+      vistos[k] = true;
+      lista.push({materia: m, unidades: (g.unidades || []).map(function(u, i){ return {nombre: u.nombre || ("Unidad " + (i + 1)), titulo: u.titulo || ""}; })});
+    });
+    return lista;
+  };
+  window.FullStatusUI = {
+    confirmar: function(mensaje, si, no, opciones){ confirmar(mensaje, si, no, opciones); },
+    aviso: function(mensaje, ms){ showToast(mensaje, ms || 3200); }
+  };
   window.FullStatusMateriasGrupos = function(){
     var vistos = {}, lista = [];
     state.grupos.forEach(function(g){
@@ -6298,7 +6323,7 @@
   }
   function redibujarTrasSync(){
     // La pestaña Exámenes no usa estos datos: no se le interrumpe (vista En vivo, editor de preguntas...).
-    if(currentTab === "examenes"){ syncEstado.renderPendiente = false; return; }
+    if(currentTab === "examenes" || currentTab === "clases"){ syncEstado.renderPendiente = false; return; }
     if(hayCampoEnUso()){ syncEstado.renderPendiente = true; return; }
     syncEstado.renderPendiente = false;
     render();
@@ -6754,7 +6779,7 @@
     } else if(bIr){
       var m = document.getElementById("modalBuscar"); if(m) m.remove();
       cambiarGrupoActivo(bIr.getAttribute("data-busca-ir"));
-      if(currentTab === "resultados" || currentTab === "examenes") setTab("grupos");
+      if(currentTab === "resultados" || currentTab === "examenes" || currentTab === "clases") setTab("grupos");
     } else if(bOtra){
       revAl.ts = 0; revisarAlumnos(); pintarRevision();
     }

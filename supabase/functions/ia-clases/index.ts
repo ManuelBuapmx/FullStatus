@@ -1,0 +1,320 @@
+// Propiedad intelectual de PRISMAL MESH. Todos los derechos reservados.
+// PRISMAL MESH (25/dic/2026): IA · PREPARAR CLASES (FullStatus Admin, Windows y APK, pestaña «Clases»).
+// «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
+// las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
+// (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
+//
+// Usa SOLO la IA gratuita de Google (Gemini, plan gratis de Google AI Studio). La clave se busca en este orden:
+//   1) el secreto GEMINI_API_KEY de Supabase (Edge Functions → Secrets);
+//   2) la clave que el profesor pegó en la app (Supabase Vault, RPC ia_clave_gemini_leer, solo con la llave de servicio).
+// La clave nunca llega a la app. A Gemini solo se le manda la materia, la unidad, el tema y las indicaciones del
+// profesor: NUNCA nombres, matrículas ni calificaciones de alumnos.
+//
+// Acciones (POST, JSON):
+//   {accion:"estado"}  → {configurada, origen}
+//   {accion:"generar", materia, unidad, unidad_titulo, tipo:"teoria"|"practica", tema, duracion_min, notas}
+//   {accion:"ajustar", ...lo mismo, clase:{…la clase actual…}, instruccion:"hazla más corta"}
+//   → {ok, clase:{…}, modelo, uso}. No guarda nada: la app la muestra y el profesor decide si la guarda (tabla clases_ia).
+
+const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
+  .split(",").map((m) => m.trim()).filter(Boolean);
+
+const CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+function json(cuerpo: unknown, status = 200): Response {
+  return new Response(JSON.stringify(cuerpo), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Forma de la clase (la misma para teoría y práctica; lo que no aplique va vacío).
+const S = (descripcion: string) => ({ type: "STRING", description: descripcion });
+const LISTA = (descripcion: string) => ({ type: "ARRAY", description: descripcion, items: { type: "STRING" } });
+const ESQUEMA = {
+  type: "OBJECT",
+  properties: {
+    titulo: S("Título corto de la clase"),
+    tipo: { type: "STRING", enum: ["teoria", "practica"] },
+    objetivo: S("Objetivo en una línea: qué podrá hacer el alumno al terminar"),
+    duracion_min: { type: "INTEGER" },
+    resumen: S("De qué trata la clase, en 1 o 2 líneas"),
+    materiales: LISTA("Lo que hay que llevar o tener listo"),
+    momentos: {
+      type: "ARRAY", description: "Cómo va la clase, en orden. Los minutos suman la duración.",
+      items: { type: "OBJECT", properties: { nombre: S("Inicio, Desarrollo, Práctica, Cierre…"), minutos: { type: "INTEGER" },
+        docente: S("Qué hace el profesor"), alumnos: S("Qué hacen los alumnos") }, required: ["nombre", "minutos", "docente", "alumnos"] },
+    },
+    explicacion: {
+      type: "ARRAY", description: "Guion de lo que el profesor explica, por partes",
+      items: { type: "OBJECT", properties: { subtitulo: S("Tema"), texto: S("Explicación clara, con analogías si ayudan") }, required: ["subtitulo", "texto"] },
+    },
+    ejemplos: LISTA("Ejemplos resueltos o casos reales"),
+    seguridad: LISTA("Reglas de seguridad de la práctica (vacío en teoría)"),
+    tabla_es: {
+      type: "ARRAY", description: "Tabla de entradas y salidas del PLC (vacío si no aplica)",
+      items: { type: "OBJECT", properties: { direccion: S("I1, Q1, AI1…"), tipo: S("Entrada digital NA/NC, salida de relé…"), dispositivo: S("Botón de paro NC…") }, required: ["direccion", "tipo", "dispositivo"] },
+    },
+    pasos: {
+      type: "ARRAY", description: "Pasos que siguen los alumnos (sobre todo en práctica)",
+      items: { type: "OBJECT", properties: { titulo: S("Paso"), detalle: S("Qué hacer exactamente") }, required: ["titulo", "detalle"] },
+    },
+    solucion: {
+      type: "ARRAY", description: "Solución para el profesor: en PLC una en LAD y otra en FBD descritas con texto; en matemáticas el procedimiento",
+      items: { type: "OBJECT", properties: { lenguaje: S("LAD, FBD, Procedimiento…"), texto: S("La solución paso a paso") }, required: ["lenguaje", "texto"] },
+    },
+    pase_hardware: LISTA("Lo que se revisa en el simulador antes de pasar al LOGO! físico (vacío si no aplica)"),
+    errores_comunes: LISTA("Errores típicos de los alumnos y cómo detectarlos"),
+    preguntas_cierre: LISTA("Preguntas para cerrar o comprobar lo aprendido"),
+    actividad: { type: "OBJECT", properties: { instrucciones: S("Qué entregan o hacen los alumnos"), entregable: S("Evidencia concreta") }, required: ["instrucciones", "entregable"] },
+    lista_cotejo: {
+      type: "ARRAY", description: "Criterios observables que suman 100 puntos (vacío si no se evalúa)",
+      items: { type: "OBJECT", properties: { criterio: S("Criterio observable"), puntos: { type: "INTEGER" } }, required: ["criterio", "puntos"] },
+    },
+    tips_docente: LISTA("Consejos solo para el profesor: qué preparar antes, qué suele confundir, plan B si falla el equipo"),
+    verificar: LISTA("Datos, cifras o menús que el profesor debe comprobar en el manual antes de la clase"),
+  },
+  required: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "tips_docente", "verificar"],
+  propertyOrdering: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "tips_docente", "verificar"],
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+const GENERAL = `Eres el asistente personal del Ing. José Manuel Robles, profesor de la Universidad Tecnológica de Tecamachalco (UTTECAM, Puebla, México). Le ayudas a PREPARAR sus clases: lo que generas es para él (su guion y su material), no un texto para que lo lean los alumnos tal cual.
+
+Cómo escribir:
+- Español de México, claro y directo, sin relleno ni frases motivacionales. Sus alumnos son jóvenes universitarios de ingeniería (18 a 22 años): explica con ejemplos de la vida real y de la industria.
+- En la UTTECAM las horas son «Saber» (teoría) y «Saber Hacer» (práctica). Una clase de TEORÍA explica y termina con una actividad corta en el aula. Una clase de PRÁCTICA es trabajo en equipo con el equipo del laboratorio o la computadora y deja una evidencia.
+- Los minutos de «momentos» suman exactamente la duración pedida.
+- Nunca inventes datos técnicos, cifras, nombres de menús ni normas. Usa la ficha verificada que viene abajo. Si necesitas un dato que no está en la ficha y no estás seguro, escríbelo igual y agrégalo a «verificar» explicando qué revisar.
+- No uses nombres de alumnos reales.
+- «tips_docente» es asesoría para el profesor: qué preparar antes, qué suele confundir a los alumnos, cómo resolver si algo falla, cómo saber si el grupo entendió.
+- Lo que no aplique a esta clase va como lista vacía [] (por ejemplo, «seguridad» y «tabla_es» en una clase de teoría sin equipo).
+- «lista_cotejo» suma exactamente 100 puntos cuando la clase deja una evidencia; si no, va vacía.`;
+
+const PLC = `MATERIA: Controladores Lógicos de Programación (programa E-CLP-2), Ingeniería en Mecatrónica, 5.º cuatrimestre. El profesor la imparte por primera vez y quiere dominar sobre todo Ladder/FBD en LOGO!Soft Comfort y el cableado y pase al LOGO! físico.
+
+EQUIPO DEL LABORATORIO: unos 5 Siemens LOGO! (se trabaja en estaciones 1 a 5 con rotación), LOGO!Soft Comfort y simuladores CADe_SIMU / PC_SIMU. Sin HMI ni PID en estas prácticas.
+
+REGLAS DEL LABORATORIO (respétalas siempre):
+- «La simulación es el pase de abordar»: ningún programa se descarga al LOGO! físico sin haberlo validado en el simulador y sin la revisión del profesor.
+- Nadie energiza sin la revisión del cableado y la firma del profesor en la hoja de verificación. Se cablea siempre desenergizado.
+- 24 V DC y 120/230 V AC nunca comparten bornera; toda alimentación y toda salida de relé con carga lleva fusible o interruptor.
+- El paro de emergencia es cableado e independiente del programa; nunca se confía a una salida del LOGO!.
+
+FICHA VERIFICADA (manual de sistema LOGO! de Siemens y ayuda de LOGO!Soft Comfort):
+- Módulo base LOGO! 8: 8 entradas digitales y 4 salidas, más 1 puerto Ethernet. En 12/24RCE y 24CE, I1, I2, I7 e I8 pueden usarse como analógicas 0–10 V (I7=AI1, I8=AI2, I1=AI3, I2=AI4). I3–I6 son entradas rápidas.
+- Máximo del sistema 0BA8: 24 ED, 20 SD, 8 EA, 8 SA. Programa de hasta 400 bloques. LOGO! 9 (abril de 2026) tiene hasta 800 bloques, pero el laboratorio usa LOGO! 8.
+- Nomenclatura: 12/24 = alimentación 12/24 V DC; R = salidas de relé (sin R, transistor); C = reloj; E = Ethernet; o = sin display.
+- 12/24RCE: señal 0 por debajo de 5 V DC y señal 1 por arriba de 8.5 V DC. Entradas con acción P: sensores PNP de 3 hilos (café a L+, azul a M, negro a la entrada). NPN solo en 24RCE/24RCEo o DM8 24R. Los sensores de 2 hilos no se conectan directo. La fuente de los sensores y el LOGO! comparten M.
+- Para 4–20 mA se necesita el módulo AM2; para PT100/PT1000, AM2 RTD; salidas analógicas, AM2 AQ. Otros módulos: DM8 (4 ED/4 SD) y DM16 (8 ED/8 SD).
+- Salidas de relé: contacto libre por salida; regla práctica 10 A con carga resistiva y 3 A con carga inductiva; máximo 2 Hz resistiva y 0.5 Hz inductiva (no sirven para PWM). Requieren protección externa. Bobinas: diodo de rueda libre en DC, supresor RC o varistor en AC. En el laboratorio se conmutan lámparas piloto o bobinas de contactor de 24 V, nunca motores directo.
+- 24CE: salidas de transistor de 0.3 A por canal, solo DC.
+- IP de fábrica: 192.168.0.1 en 0BA8 y 192.168.0.3 en 8.FS4 y posteriores (confirmar en el display). Con 5 equipos en un switch hay que cambiarlas. Tabla sugerida: LOGO! de la estación N = 192.168.0.1N, PC de la estación N = 192.168.0.10N, PC del profesor 192.168.0.100, máscara 255.255.255.0.
+- Web Server: viene deshabilitado; se habilita solo desde LOGO!Soft Comfort en Herramientas → Transferir → Control de acceso («Permitir acceso al servidor web»), y hay que cambiar la contraseña de usuario web. Desde 8.3 hay HTTP o solo HTTPS. 0BA7 tiene Ethernet pero no Web Server; 0BA6 y anteriores se programan con el cable USB-LOGO!.
+- La versión demo de LOGO!Soft Comfort programa y simula en LAD y FBD, pero NO transfiere al equipo: solo la PC con licencia descarga.
+- Descarga: Herramientas → Transferir → PC → LOGO! (Ctrl+D), interfaz Ethernet, IP del LOGO!, «Probar»; el equipo pasa a STOP y al terminar a RUN. Simulación con el botón de simulación (F3). «Prueba online» muestra el estado real del LOGO! físico.
+- LOGO!Soft: Co = constantes y bornes, GF = funciones básicas (AND, OR, NOT, XOR…), SF = funciones especiales (retardo a la conexión, retardo a la desconexión, relé de impulsos, relé autoenclavador RS, contador adelante/atrás, disparador y comparador analógico). Marcas M = bobinas internas; M8 vale 1 solo en el primer ciclo. Equivalencias: AND = contactos en serie, OR = en paralelo, NOT = contacto cerrado.
+- Errores clásicos: programar como NC un paro que ya está cableado NC (el motor nunca arranca: en el programa va como NA); doble bobina (manda la última); elegir en el proyecto un modelo distinto al físico; unidad de tiempo equivocada; contador sin reset o con R siempre en 1; olvidar enclavamientos en inversión de giro (en la instalación real también va el enclavamiento eléctrico con contactos NC de KM1/KM2).
+
+PLAN DEL CUATRIMESTRE:
+- Unidad 1 «Fundamentos de los PLC» (21 h, 4–22 ene 2027, 12 clases): diagnóstico y reglamento; arquitectura y ciclo de scan; matriz de sensores y actuadores por tipo de E/S; comparativa LOGO! vs S7-1200 vs Micro800; pirámide de automatización y topologías; protocolos PROFIBUS DP, MODBUS, DeviceNet, ControlNet y Ethernet industrial; Entregable 1 = reporte técnico de selección de PLC (PDF único); clase 8 = examen corto (8 de opción múltiple + 5 de relacionar protocolos), solo después del Entregable 1; diagrama eléctrico y de red con tabla de IP; Web Server y simulación; cableado con hoja de verificación firmada y rotación de 5 LOGO!; Entregable 2 = portafolio de integración a red (PDF único).
+- Unidad 2 «Programación de los PLC» (42 h, 25 ene–5 mar 2027): lenguajes IEC 61131-3 (LAD y FBD; IL y GRAFCET solo lectura) y lógica booleana; P1 arranque-paro con autoretención; P2 inversión de giro con enclavamientos; P3 semáforo temporizado; P4 conteo en banda; P5 comparación analógica (nivel de tanque con potenciómetro 0–10 V en I7 e histéresis); caso integrador. Cada práctica: primero simulación, luego hardware con firma.
+- Unidad 3 «Aplicaciones PLCs en procesos industriales» (8 mar–16 abr 2027): reutiliza lo de la Unidad 2 como bloques UDF.
+
+En prácticas de PLC incluye siempre: tabla de E/S, solución en LAD y en FBD descritas con texto (rung por rung o bloque por bloque), «pase_hardware» con las pruebas del simulador (secuencia normal, falla y arranque en frío) y la seguridad.`;
+
+const CALCULO = `MATERIA: Cálculo Diferencial (programa B-CDI-1), 2.º cuatrimestre de ingeniería, 6 h por semana. Unidades: 1 Funciones Matemáticas (4–29 ene 2027), 2 Límites y Continuidad (1–26 feb), 3 La derivada (1–19 mar), 4 Optimización (22 mar–16 abr).
+- Explica primero la idea con una gráfica o situación concreta y después la formalidad. Usa ejemplos de ingeniería y mecatrónica (posición y velocidad, llenado de tanques, costos, temperatura, señales).
+- Escribe las fórmulas en texto plano legible (x^2, raíz(x), lim x→2, f'(x)), sin LaTeX.
+- En «ejemplos» y «solucion» resuelve paso a paso y revisa tus cuentas; si un resultado no es exacto, dilo.
+- Una «práctica» de cálculo es un taller de ejercicios o un problema aplicado en equipo (puede usar GeoGebra o Desmos); «tabla_es», «seguridad» y «pase_hardware» van vacías.`;
+
+function contextoDe(materia: string): string {
+  const k = materia.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/controlador|plc|logo/.test(k)) return PLC;
+  if (/calculo/.test(k)) return CALCULO;
+  return "MATERIA: " + materia + ". Usa solo conocimiento general y comprobable; marca en «verificar» lo que deba revisarse.";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+function mensajeErrorGemini(status: number, cuerpo: any): string {
+  const m = String(cuerpo?.error?.message || "");
+  const st = String(cuerpo?.error?.status || "");
+  if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de Gemini no es válida. Crea otra gratis en aistudio.google.com y vuelve a pegarla.";
+  if (status === 429 || st === "RESOURCE_EXHAUSTED") return "Se acabó por ahora el cupo gratuito de Gemini. Espera un minuto (o hasta mañana si fueron muchas) y vuelve a intentar.";
+  if (/location|region|not supported/i.test(m)) return "La IA gratuita de Google no está disponible en la región del servidor.";
+  if (status >= 500) return "Gemini está saturado en este momento. Vuelve a intentar en un minuto.";
+  return "Gemini no pudo preparar la clase" + (m ? ": " + m : ".");
+}
+function leerJson(texto: string): any {
+  const t = String(texto || "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+  try { return JSON.parse(t); } catch (_e) { /* sigue */ }
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i >= 0 && j > i) { try { return JSON.parse(t.slice(i, j + 1)); } catch (_e) { /* nada */ } }
+  return null;
+}
+
+async function pedirAGemini(clave: string, sistema: string, pedido: string) {
+  let ultimo = { status: 502, mensaje: "Gemini no respondió." };
+  for (const modelo of MODELOS_GEMINI) {
+    // Primero con el esquema; si el modelo no lo acepta (400 por el esquema), sin él (la forma va en las instrucciones).
+    for (const conEsquema of [true, false]) {
+      const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 16000, temperature: 0.6 };
+      if (conEsquema) generationConfig.responseSchema = ESQUEMA;
+      let resp: Response;
+      try {
+        resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelo) + ":generateContent", {
+          method: "POST",
+          headers: { "x-goog-api-key": clave, "content-type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sistema + (conEsquema ? "" : FORMA_TEXTO) }] },
+            contents: [{ role: "user", parts: [{ text: pedido }] }],
+            generationConfig,
+          }),
+        });
+      } catch (_e) {
+        return { ok: false as const, status: 502, mensaje: "No se pudo conectar con Gemini. Revisa la conexión y vuelve a intentar." };
+      }
+      const datos: any = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos) };
+        const m = String(datos?.error?.message || "");
+        if (resp.status === 400 && conEsquema && /schema|response_schema|responseSchema|propert/i.test(m)) continue; // sin esquema
+        if (resp.status === 404 || resp.status === 429 || resp.status >= 500) break;   // siguiente modelo
+        return { ok: false as const, ...ultimo };
+      }
+      if (datos?.promptFeedback?.blockReason) return { ok: false as const, status: 502, mensaje: "Gemini no quiso preparar esta clase. Cambia un poco el tema." };
+      const cand = (datos?.candidates || [])[0] || {};
+      const texto = ((cand.content || {}).parts || []).filter((p: any) => p && typeof p.text === "string" && !p.thought).map((p: any) => p.text).join("");
+      const clase = leerJson(texto);
+      if (!clase) {
+        ultimo = { status: 502, mensaje: cand.finishReason === "MAX_TOKENS" ? "La clase salió demasiado larga. Pide una duración menor o un tema más acotado." : "La respuesta de Gemini no se pudo leer. Vuelve a intentar." };
+        break;
+      }
+      const u = datos?.usageMetadata || {};
+      return { ok: true as const, clase, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null } };
+    }
+  }
+  return { ok: false as const, ...ultimo };
+}
+
+const FORMA_TEXTO = `
+
+Responde SOLO con un objeto JSON (sin texto antes ni después) con exactamente estas claves:
+{"titulo":"","tipo":"teoria|practica","objetivo":"","duracion_min":120,"resumen":"","materiales":[],"momentos":[{"nombre":"","minutos":0,"docente":"","alumnos":""}],"explicacion":[{"subtitulo":"","texto":""}],"ejemplos":[],"seguridad":[],"tabla_es":[{"direccion":"","tipo":"","dispositivo":""}],"pasos":[{"titulo":"","detalle":""}],"solucion":[{"lenguaje":"","texto":""}],"pase_hardware":[],"errores_comunes":[],"preguntas_cierre":[],"actividad":{"instrucciones":"","entregable":""},"lista_cotejo":[{"criterio":"","puntos":0}],"tips_docente":[],"verificar":[]}`;
+
+// Deja la clase con la forma exacta que dibuja la app, aunque Gemini omita algo.
+function normalizar(c: any, tipo: string, duracion: number) {
+  const txt = (v: unknown, max = 4000) => String(v ?? "").replace(/\s+$/g, "").slice(0, max);
+  const lista = (v: unknown, max = 30) => (Array.isArray(v) ? v : []).map((x) => txt(x, 1500)).filter(Boolean).slice(0, max);
+  const objetos = (v: unknown, campos: string[], max = 40) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === "object")
+    .map((x: any) => { const o: Record<string, string> = {}; campos.forEach((k) => { o[k] = txt(x[k]); }); return o; })
+    .filter((o) => campos.some((k) => o[k])).slice(0, max);
+  const momentos = (Array.isArray(c?.momentos) ? c.momentos : []).filter((x: any) => x && typeof x === "object").slice(0, 12)
+    .map((x: any) => ({ nombre: txt(x.nombre, 80), minutos: Math.max(0, Math.min(600, Math.round(Number(x.minutos) || 0))), docente: txt(x.docente), alumnos: txt(x.alumnos) }));
+  const cotejo = (Array.isArray(c?.lista_cotejo) ? c.lista_cotejo : []).filter((x: any) => x && typeof x === "object" && x.criterio).slice(0, 20)
+    .map((x: any) => ({ criterio: txt(x.criterio, 400), puntos: Math.max(0, Math.min(100, Math.round(Number(x.puntos) || 0))) }));
+  const act = c?.actividad && typeof c.actividad === "object" ? c.actividad : {};
+  return {
+    titulo: txt(c?.titulo, 200) || "Clase sin título",
+    tipo: c?.tipo === "practica" || c?.tipo === "teoria" ? c.tipo : tipo,
+    objetivo: txt(c?.objetivo, 600),
+    duracion_min: Math.max(10, Math.min(600, Math.round(Number(c?.duracion_min) || duracion))),
+    resumen: txt(c?.resumen, 800),
+    materiales: lista(c?.materiales),
+    momentos,
+    explicacion: objetos(c?.explicacion, ["subtitulo", "texto"], 20),
+    ejemplos: lista(c?.ejemplos),
+    seguridad: lista(c?.seguridad),
+    tabla_es: objetos(c?.tabla_es, ["direccion", "tipo", "dispositivo"], 40),
+    pasos: objetos(c?.pasos, ["titulo", "detalle"], 30),
+    solucion: objetos(c?.solucion, ["lenguaje", "texto"], 10),
+    pase_hardware: lista(c?.pase_hardware),
+    errores_comunes: lista(c?.errores_comunes),
+    preguntas_cierre: lista(c?.preguntas_cierre),
+    actividad: { instrucciones: txt(act.instrucciones, 2000), entregable: txt(act.entregable, 600) },
+    lista_cotejo: cotejo,
+    tips_docente: lista(c?.tips_docente),
+    verificar: lista(c?.verificar),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+async function buscarClave(url: string): Promise<{ clave: string; origen: string }> {
+  const env = (Deno.env.get("GEMINI_API_KEY") ?? "").trim();
+  if (env) return { clave: env, origen: "secreto" };
+  // La que el profesor pegó en la app (Vault). Solo el servidor la puede leer, con la llave de servicio.
+  let servicio = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!servicio) { try { const s = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"); servicio = s.default || Object.values(s)[0] || ""; } catch (_e) { /* nada */ } }
+  if (!servicio) return { clave: "", origen: "" };
+  try {
+    const h: Record<string, string> = { apikey: servicio, "Content-Type": "application/json" };
+    if (servicio.startsWith("eyJ")) h.Authorization = "Bearer " + servicio;
+    const r = await fetch(url + "/rest/v1/rpc/ia_clave_gemini_leer", { method: "POST", headers: h, body: "{}" });
+    if (!r.ok) return { clave: "", origen: "" };
+    const v = await r.json();
+    const clave = typeof v === "string" ? v.trim() : "";
+    return { clave, origen: clave ? "app" : "" };
+  } catch (_e) {
+    return { clave: "", origen: "" };
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "metodo", mensaje: "Usa POST." }, 405);
+
+  // 1) Solo el administrador, con su propia sesión.
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  try {
+    const r = await fetch(url + "/rest/v1/rpc/soy_admin", {
+      method: "POST",
+      headers: { apikey: req.headers.get("apikey") || anon, Authorization: req.headers.get("Authorization") ?? "", "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!r.ok || (await r.json()) !== true) return json({ error: "no_autorizado", mensaje: "Solo el administrador puede usar la IA. Inicia sesión en «☁ Alumnos»." }, 403);
+  } catch (_e) {
+    return json({ error: "no_autorizado", mensaje: "No se pudo comprobar la sesión de administrador." }, 403);
+  }
+
+  let cuerpo: any;
+  try { cuerpo = await req.json(); } catch (_e) { return json({ error: "entrada", mensaje: "No llegó el pedido." }, 400); }
+  const accion = String(cuerpo?.accion || "generar");
+
+  const { clave, origen } = await buscarClave(url);
+  if (accion === "estado") return json({ ok: true, configurada: !!clave, origen: origen || null });
+  if (!clave) return json({ error: "falta_clave", mensaje: "Falta conectar Gemini: pega tu clave gratuita de aistudio.google.com." }, 503);
+
+  // 2) El pedido (solo texto del profesor; nada de alumnos).
+  const materia = String(cuerpo?.materia || "").trim().slice(0, 120);
+  const tipo = cuerpo?.tipo === "practica" ? "practica" : "teoria";
+  const tema = String(cuerpo?.tema || "").trim().slice(0, 300);
+  const unidad = Math.max(1, Math.min(12, Math.round(Number(cuerpo?.unidad) || 1)));
+  const unidadTitulo = String(cuerpo?.unidad_titulo || "").trim().slice(0, 200);
+  const duracion = Math.max(20, Math.min(300, Math.round(Number(cuerpo?.duracion_min) || 120)));
+  const notas = String(cuerpo?.notas || "").trim().slice(0, 1500);
+  if (!materia) return json({ error: "entrada", mensaje: "Elige la materia." }, 400);
+  if (!tema) return json({ error: "entrada", mensaje: "Escribe el tema de la clase." }, 400);
+
+  const sistema = GENERAL + "\n\n" + contextoDe(materia);
+  let pedido = "Prepara una clase de " + (tipo === "practica" ? "PRÁCTICA (Saber Hacer)" : "TEORÍA (Saber)") + " de " + duracion + " minutos.\n" +
+    "Materia: " + materia + "\nUnidad " + unidad + (unidadTitulo ? ": " + unidadTitulo : "") + "\nTema: " + tema + "\n" +
+    (notas ? "Indicaciones del profesor: " + notas + "\n" : "");
+  if (accion === "ajustar") {
+    const instruccion = String(cuerpo?.instruccion || "").trim().slice(0, 1000);
+    if (!instruccion) return json({ error: "entrada", mensaje: "Escribe qué le cambio a la clase." }, 400);
+    let previa = "";
+    try { previa = JSON.stringify(cuerpo?.clase || {}).slice(0, 60000); } catch (_e) { previa = "{}"; }
+    pedido += "\nEsta es la clase que ya tiene (JSON):\n" + previa + "\n\nAplica SOLO este cambio y devuelve la clase completa con la misma forma, conservando lo demás: " + instruccion;
+  } else if (accion !== "generar") {
+    return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);
+  }
+
+  const r = await pedirAGemini(clave, sistema, pedido);
+  if (!r.ok) return json({ error: "ia", mensaje: r.mensaje }, 502);
+  return json({ ok: true, clase: normalizar(r.clase, tipo, duracion), modelo: r.modelo, uso: r.uso });
+});

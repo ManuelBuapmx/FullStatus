@@ -801,3 +801,130 @@ html:not(.vista-celular) .grupo-global select{min-width:190px;}
 html:not(.vista-celular) .top-izq{gap:16px;}
 /* En Windows los renglones son muy anchos: los textos largos se pliegan a 1 renglón (en el celular, 2). */
 html:not(.vista-celular) .helptext.ht-larga:not(.ht-abierta){max-height:1.45em;}
+
+/* =====================================================================================================
+   PRISMAL MESH (25/dic/2026): PESTAÑA «CLASES» (supabase-clases.js). Teoría y prácticas preparadas con Gemini.
+   Windows: formulario y «Mis clases» a la izquierda, la clase a la derecha. Celular: todo en una columna.
+   ===================================================================================================== */
+html.vista-celular nav.tabs{grid-template-columns:repeat(7,minmax(0,1fr));}
+html.vista-celular nav.tabs button .tab-ico{width:44px;}
+html.vista-celular nav.tabs button{font-size:.62rem;}
+.cls-grid{display:grid;grid-template-columns:minmax(300px,390px) minmax(0,1fr);gap:20px;align-items:start;}
+html.vista-celular .cls-grid{grid-template-columns:minmax(0,1fr);gap:14px;}
+@media (max-width:900px){ .cls-grid{grid-template-columns:minmax(0,1fr);} }
+.cls-izq{display:flex;flex-direction:column;gap:20px;min-width:0;}
+html.vista-celular .cls-izq{gap:14px;}
+.cls-der{min-width:0;}
+.cls .card{margin:0;}
+.cls .card h2{margin:0 0 14px;}
+.cls .field{margin-bottom:14px;}
+.cls .field select, .cls .field input, .cls .field textarea{width:100%;}
+.cls-etq{display:block;font-size:.82rem;font-weight:600;color:var(--ink-soft);margin-bottom:6px;}
+/* Botones segmentados (Teoría/Práctica y duración), como las pestañas de unidad de la app del alumno. */
+.cls-seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:#E5E8F0;margin-bottom:14px;}
+.cls-seg button{flex:1;min-height:42px;border:0;border-radius:11px;background:transparent;color:var(--ink-2);font:inherit;font-weight:600;font-size:.95rem;cursor:pointer;}
+.cls-seg button.act{background:var(--surface);color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(28,26,51,.14);}
+.cls-seg button:focus-visible{outline:2px solid var(--brand-accent);outline-offset:1px;}
+.cls-dur{margin-bottom:0;}
+/* Sugerencias del plan de la unidad. */
+.cls-sug{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px;}
+.cls-sug-b{border:1.5px solid var(--line);background:var(--surface);color:var(--ink-2);border-radius:10px;padding:6px 10px;font:inherit;font-size:.8rem;line-height:1.3;text-align:left;cursor:pointer;}
+.cls-sug-b:hover{border-color:var(--ink-soft);color:var(--ink);}
+.cls-sug-b.act{background:var(--accent-soft);border-color:#F1D88C;color:var(--accent-texto);font-weight:600;}
+.cls-sug-b:focus-visible{outline:2px solid var(--brand-accent);outline-offset:1px;}
+.cls-link{background:none;border:0;padding:4px 0;font:inherit;font-size:.86rem;font-weight:600;cursor:pointer;color:var(--ink-2);text-decoration:underline;}
+.cls-form > .cls-link{display:block;margin:-4px 0 14px;}
+.cls-generar{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand-accent) !important;color:var(--ink) !important;font-weight:700 !important;min-height:52px !important;font-size:1rem;}
+.cls-generar[disabled]{opacity:.75;cursor:progress;}
+.cls-nota{font-size:.8rem;color:var(--ink-soft);margin:10px 0 0;line-height:1.4;}
+.cls-nota .cls-link{font-size:.8rem;padding:0;margin-left:4px;}
+.cls-error{background:#FDF1F1;border:1.5px solid #F5C2C4;color:#8E1B20;border-radius:12px;padding:10px 12px;font-size:.88rem;margin:10px 0 0;}
+/* Conectar Gemini. */
+.cls-clave{border:1.5px solid #F1D88C;background:#FFFBEA;border-radius:16px;padding:14px 16px;}
+.cls-clave h3{margin:0 0 6px;font-size:1rem;}
+.cls-clave ol{margin:0 0 10px;padding-left:20px;font-size:.9rem;line-height:1.5;}
+.cls-clave a{color:var(--ink);font-weight:700;text-decoration-color:var(--brand-accent);text-decoration-thickness:2px;}
+.cls-clave-fila{display:flex;gap:8px;}
+.cls-clave-fila input{flex:1;min-width:0;}
+.cls-clave-fila .btn{background:var(--brand-accent);color:var(--ink);}
+/* Mis clases. */
+.cls-cuenta{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;margin-left:6px;border-radius:99px;background:var(--bg);font-size:.82rem;vertical-align:middle;}
+.cls-vacio{color:var(--ink-soft);font-size:.9rem;margin:0;}
+.cls-grupo{font-size:.82rem;font-weight:700;color:var(--ink-2);margin:14px 0 6px;}
+.cls-grupo:first-of-type{margin-top:0;}
+.cls-grupo span{display:block;font-weight:500;color:var(--ink-soft);}
+.cls-items{display:flex;flex-direction:column;gap:6px;}
+.cls-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);font:inherit;text-align:left;cursor:pointer;color:var(--ink);}
+.cls-item:hover{border-color:var(--ink-soft);}
+.cls-item.act{border-color:var(--ink);background:var(--bg);}
+.cls-it-tit{font-weight:600;font-size:.9rem;line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
+.cls-it-dur{font-size:.78rem;color:var(--ink-soft);white-space:nowrap;}
+.cls-tipo{display:inline-block;padding:3px 9px;border-radius:99px;font-size:.72rem;font-weight:700;white-space:nowrap;}
+.cls-tipo.t-teoria{background:var(--accent-soft);color:var(--accent-texto);}
+.cls-tipo.t-practica{background:#ECE8FD;color:#4B33B8;}
+/* Estados vacío y de espera. */
+.cls-vacia, .cls-espera{text-align:left;}
+.cls-vacia p, .cls-espera p{color:var(--ink-2);max-width:62ch;}
+.cls-espera{display:flex;flex-direction:column;align-items:flex-start;}
+.cls-pulso{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--accent-soft);color:var(--accent-texto);margin-bottom:12px;animation:cls-pulso 1.4s ease-in-out infinite;}
+.cls-pulso svg{width:26px;height:26px;}
+@keyframes cls-pulso{50%{transform:scale(.92);opacity:.7;}}
+@media (prefers-reduced-motion:reduce){ .cls-pulso{animation:none;} }
+/* La clase. */
+.cls-clase{padding-bottom:18px;}
+.cls-cab{border-bottom:1.5px solid var(--line);padding-bottom:14px;margin-bottom:14px;}
+.cls-cab-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;}
+.cls-meta{font-size:.82rem;color:var(--ink-soft);}
+.cls-clase .cls-cab h2{font-size:1.45rem;line-height:1.2;margin:0 0 8px;}
+.cls-obj{margin:0 0 6px;font-weight:600;color:var(--ink);max-width:72ch;}
+.cls-res{margin:0;color:var(--ink-2);max-width:72ch;}
+.cls-acciones{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;}
+.cls-guardar{background:var(--brand-accent) !important;color:var(--ink) !important;font-weight:700 !important;}
+.cls-guardada{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:12px;background:#E7F5EC;color:#14653A;font-weight:700;font-size:.92rem;}
+.cls-ajuste{background:var(--bg);border-radius:16px;padding:14px;margin:10px 0 4px;}
+.cls-ajuste label{display:block;font-weight:700;margin-bottom:8px;}
+.cls-ajuste .cls-sug{margin:0 0 10px;}
+.cls-ajuste textarea{width:100%;margin-bottom:10px;}
+.cls-ajusta, .cls-ajustando{display:flex;align-items:center;gap:8px;color:var(--accent-texto);background:var(--accent-soft);border-radius:12px;padding:10px 12px;font-weight:600;font-size:.9rem;margin:10px 0 0;}
+.cls-sec{margin-top:20px;}
+.cls-sec h3{display:flex;align-items:center;gap:8px;font-size:1.02rem;margin:0 0 8px;}
+.cls-sec h4{font-size:.95rem;margin:12px 0 4px;}
+.cls-sec p{margin:0 0 8px;line-height:1.55;max-width:75ch;}
+.cls-sec ul, .cls-sec ol{margin:0;padding-left:22px;line-height:1.55;}
+.cls-sec li{margin-bottom:5px;max-width:75ch;}
+.cls-verificar{background:#FFF1E3;border:1.5px solid #F6C79A;border-radius:16px;padding:12px 14px;color:#7A3E00;}
+.cls-seguridad{background:#FDF1F1;border:1.5px solid #F5C2C4;border-radius:16px;padding:12px 14px;color:#8E1B20;}
+.cls-tips{background:var(--bg);border-left:5px solid var(--brand-accent);border-radius:0 16px 16px 0;padding:12px 14px;}
+.cls-tiempos{list-style:none;padding:0 !important;display:flex;flex-direction:column;gap:8px;}
+.cls-tiempos li{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:start;padding:10px 12px;border:1.5px solid var(--line);border-radius:14px;margin:0;max-width:none;}
+.cls-tiempos p{margin:2px 0 0;font-size:.9rem;}
+.cls-min{display:grid;place-items:center;min-height:30px;border-radius:9px;background:var(--brand-primary);color:#fff;font-weight:700;font-size:.8rem;}
+.cls-exp{margin-bottom:6px;}
+.cls-ej{background:var(--bg);border-radius:14px;padding:10px 14px;margin-bottom:8px;}
+.cls-ej p:last-child{margin-bottom:0;}
+.cls-tabla{overflow-x:auto;border:1.5px solid var(--line);border-radius:14px;}
+.cls-tabla table{width:100%;border-collapse:collapse;font-size:.9rem;}
+.cls-tabla th, .cls-tabla td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top;}
+.cls-tabla thead th{background:var(--accent-soft);font-size:.8rem;}
+.cls-tabla tbody tr:last-child td{border-bottom:0;}
+.cls-tabla tfoot td{font-weight:700;border-top:1.5px solid var(--line);border-bottom:0;}
+.cls-tabla .num{text-align:right;white-space:nowrap;}
+.cls-pasos li{margin-bottom:10px;}
+.cls-pasos li p{margin:2px 0 0;}
+.cls-sol{margin-bottom:10px;}
+.cls-sol h4{margin-top:4px;}
+.cls-sol pre{margin:0;padding:12px 14px;border-radius:14px;background:var(--brand-primary);color:#F2F4F8;white-space:pre-wrap;word-break:break-word;font:500 .86rem/1.55 ui-monospace,"Cascadia Mono",Consolas,monospace;}
+.cls-sol pre.cls-arte{white-space:pre;overflow-x:auto;word-break:normal;}
+.cls-sug-mas{border:0;background:none;padding:6px 4px;font:inherit;font-size:.8rem;font-weight:700;color:var(--ink);cursor:pointer;text-decoration:underline;text-decoration-color:var(--brand-accent);text-decoration-thickness:2px;text-underline-offset:3px;}
+.cls-check{list-style:none;padding:0 !important;}
+.cls-check li{display:flex;gap:8px;align-items:flex-start;}
+.cls-check svg{flex:0 0 auto;margin-top:4px;color:var(--presente);}
+.cls-entregable{background:var(--bg);border-radius:12px;padding:8px 12px;}
+.cls-borrar{margin-top:10px;background:none;border:0;padding:6px 0;font:inherit;font-size:.86rem;font-weight:600;color:#B42328;cursor:pointer;text-decoration:underline;text-underline-offset:3px;}
+.cls-borrar:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px;}
+.cls-pie{margin:22px 0 0;padding-top:12px;border-top:1.5px solid var(--line);font-size:.78rem;color:var(--ink-soft);}
+html.vista-celular .cls-clase .cls-cab h2{font-size:1.25rem;}
+html.vista-celular .cls-acciones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));}
+html.vista-celular .cls-acciones .btn{padding:10px 8px;}
+html.vista-celular .cls-acciones .cls-guardar, html.vista-celular .cls-acciones .cls-guardada{grid-column:1 / -1;justify-content:center;}
+html.vista-celular .cls-tiempos li{grid-template-columns:56px minmax(0,1fr);}
