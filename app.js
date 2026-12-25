@@ -5218,7 +5218,8 @@
     h += '<span>Intentos de examen: <b>' + num(k.intentos) + '</b></span><span>Asignaciones de examen: <b>' + num(k.asignaciones) + '</b></span></div>';
     h += '<ul class="ciclo-lista">';
     h += '<li>Todo eso se guarda en el <b>historial</b> de Supabase con el nombre del ciclo y se vacía para el ciclo nuevo.</li>';
-    h += '<li><b>Exámenes:</b> los ' + num(k.examenes) + ' (con ' + num(k.preguntas) + ' preguntas) quedan como banco, desactivados, para reutilizarlos.</li>';
+    // 25/dic/2026: los exámenes del ciclo se ARCHIVAN (salen de «Mis exámenes» y quedan en el chip «Archivados»).
+    h += '<li><b>Exámenes:</b> los ' + num(k.examenes) + ' (con ' + num(k.preguntas) + ' preguntas) se archivan: salen de «Mis exámenes» y quedan en «Archivados», de donde puedes restaurarlos.</li>';
     h += '<li><b>Alumnos:</b> los ' + num(k.alumnos_activos) + ' activos quedan inactivos hasta que aparezcan en un grupo del ciclo nuevo; conservan matrícula y contraseña.</li>';
     if(k.respaldos_viejos) h += '<li><b>Respaldos viejos:</b> ' + num(k.respaldos_viejos) + ' tabla(s) pasan al historial y se borran.</li>';
     h += '<li><b>En este equipo:</b> ' + (grupos.length ? 'se quitan ' + grupos.length + ' grupo(s) (' + esc(grupos.map(function(g){ return g.hoja; }).join(", ")) + ') con sus asistencias y calificaciones, después de guardar una copia' : 'no hay grupos que quitar') + '. El Excel de Drive no se toca.</li>';

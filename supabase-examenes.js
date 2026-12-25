@@ -569,8 +569,13 @@
     // materias salía solo de `materias`, donde hoy solo hay filas de exámenes («INGLÉS VI · Unidad 2»), y por eso no ofrecía
     // materias como Pedagogía. Si esa tabla no se puede leer, se sigue como antes.
     var pedirUnidades = rest('materia_unidades?select=materia,nombre,unidades&order=nombre.asc').then(function (f) { return Array.isArray(f) ? f : []; }, function (e) { if (e && e.sinSesion) throw e; return []; });
-    return Promise.all([rest('materias?select=id,nombre,activa,orden,abre_en,cierra_en,solo_asignados&order=orden.asc'), pedirUnidades]).then(function (r) {
-      est.materias = r[0] || []; est.materiaUnidades = r[1] || [];
+    // PRISMAL MESH (25/dic/2026): los exámenes de ciclos cerrados vienen con archivada_en (los archiva cerrar_ciclo). No se
+    // mezclan con los del ciclo actual: van aparte en est.archivados (chip «Archivados» de Mis exámenes) y se pueden restaurar.
+    return Promise.all([rest('materias?select=id,nombre,activa,orden,abre_en,cierra_en,solo_asignados,archivada_en,ciclo_archivo&order=orden.asc'), pedirUnidades]).then(function (r) {
+      var todas = r[0] || [];
+      est.materias = todas.filter(function (m) { return !m.archivada_en; });
+      est.archivados = todas.filter(function (m) { return !!m.archivada_en; });
+      est.materiaUnidades = r[1] || [];
     });
   }
   // Solo se leen id, orden, activa, texto y seccion: NUNCA la respuesta correcta.
@@ -1006,6 +1011,37 @@
         est.ocupado = ''; est.msg = aviso; avisoFila(m, aviso, false); pintar();
       })
       .catch(function (e) { avisoFila(m, 'No se pudo guardar: ' + ((e && e.message) || e), true); fallo(e, 'No se pudo guardar: '); });
+  }
+  // Restaura un examen archivado (25/dic/2026): vuelve a la lista del ciclo actual, DESACTIVADO, para revisarlo y activarlo.
+  function restaurarExamen(m) {
+    est.ocupado = 'Restaurando...'; est.err = ''; est.msg = ''; pintar();
+    return escribirConfirmado(rest, 'materias?select=id&id=eq.' + Number(m.id), 'PATCH', { archivada_en: null, ciclo_archivo: null }, 1)
+      .then(function () {
+        est.filtro.estado = 'Desactivado';
+        return refrescar().then(function () { avisoFila(m, '«' + m.nombre + '» restaurado. Está desactivado: revísalo y actívalo en «Ajustes».', false); pintar(); });
+      })
+      .catch(function (e) { fallo(e, 'No se pudo restaurar: '); });
+  }
+  // Renglón de un examen archivado: solo ver preguntas o restaurarlo.
+  function filaArchivada(m) {
+    var tipo = tipoDeExamen(m), ver = versionDe(m), un = numUnidad(m);
+    var titulo = (un ? 'Unidad ' + un : m.nombre) + (tipo !== 'Otros' ? ' · ' + tipo : '');
+    var fecha = m.archivada_en ? new Date(m.archivada_en).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    var item = h('div', { 'class': 'exa-item apagado' }, [
+      h('div', { 'class': 'exa-item-principal' }, [
+        h('div', { 'class': 'exa-item-titulo' }, [
+          h('b', { text: titulo }),
+          ver !== 'A' ? h('span', { 'class': 'exa-badge', text: 'Versión ' + ver }) : null
+        ]),
+        h('div', { 'class': 'exa-item-meta', text: 'Se archivó al cerrar el ciclo' + (fecha ? ' (' + fecha + ')' : '') })
+      ]),
+      h('span', { 'class': 'exa-estado exa-estado-desactivado', text: 'Archivado' }),
+      h('div', { 'class': 'exa-item-acciones' }, [
+        boton('Preguntas', 'secondary', function () { abrirPreguntas(m); }),
+        boton('Restaurar', 'secondary', function () { restaurarExamen(m); })
+      ])
+    ]);
+    return h('div', { 'class': 'exa-fila' }, [item]);
   }
   // Elimina una materia SIN resultados: antes se borran sus intentos y preguntas. Si ya tiene resultados
   // de alumnos NO se elimina (se perdería el vínculo del resultado con su examen): se pide desactivarla.
@@ -1578,11 +1614,13 @@
       h('h2', { style: 'margin:0', text: 'Mis exámenes' }),
       boton('Recargar', 'secondary', function () { est.msg = ''; refrescar(); })
     ]));
-    if (!est.materias.length) { det.appendChild(h('p', { 'class': 'empty', text: 'Todavía no hay exámenes en Supabase. Usa «Subir examen» para crear el primero.' })); return det; }
+    var archivados = est.archivados || [];
+    if (!est.materias.length && !archivados.length) { det.appendChild(h('p', { 'class': 'empty', text: 'Todavía no hay exámenes en Supabase. Usa «Subir examen» para crear el primero.' })); return det; }
+    if (f.estado === 'Archivado' && !archivados.length) f.estado = 'Todos';
 
     // Barra de filtros: texto, materia y estado (con cuántos hay de cada uno).
     var bases = [];
-    est.materias.forEach(function (m) { var b = baseDeExamen(m.nombre) || m.nombre; if (bases.indexOf(b) < 0) bases.push(b); });
+    est.materias.concat(archivados).forEach(function (m) { var b = baseDeExamen(m.nombre) || m.nombre; if (bases.indexOf(b) < 0) bases.push(b); });
     bases.sort(function (a, b) { return clave(a) < clave(b) ? -1 : 1; });
     var buscar = h('input', { type: 'text', id: 'exaBuscar', placeholder: 'Buscar examen…', value: f.texto });
     buscar.addEventListener('input', function () { f.texto = buscar.value; pintarLista(); });
@@ -1607,18 +1645,27 @@
     }
     function pintarLista() {
       // Conteo por estado con los filtros de texto y materia ya aplicados.
-      var base = est.materias.filter(function (m) { return pasaTexto(m) && (!f.materia || (baseDeExamen(m.nombre) || m.nombre) === f.materia); });
-      var cuenta = { Todos: base.length, Abierto: 0, Programado: 0, Cerrado: 0, Desactivado: 0 };
+      function pasaFiltros(m) { return pasaTexto(m) && (!f.materia || (baseDeExamen(m.nombre) || m.nombre) === f.materia); }
+      var base = est.materias.filter(pasaFiltros);
+      var arch = archivados.filter(pasaFiltros);
+      var cuenta = { Todos: base.length, Abierto: 0, Programado: 0, Cerrado: 0, Desactivado: 0, Archivado: arch.length };
       base.forEach(function (m) { cuenta[estadoDeMateria(m)]++; });
       chips.textContent = '';
-      [['Todos', 'Todos'], ['Abierto', 'Abiertos'], ['Programado', 'Programados'], ['Cerrado', 'Cerrados'], ['Desactivado', 'Desactivados']].forEach(function (e) {
-        var b = h('button', { type: 'button', 'class': 'exa-chip' + (f.estado === e[0] ? ' on' : ''), 'aria-pressed': f.estado === e[0] ? 'true' : 'false', text: e[1] + ' ' + cuenta[e[0]] });
+      var tiposChip = [['Todos', 'Todos'], ['Abierto', 'Abiertos'], ['Programado', 'Programados'], ['Cerrado', 'Cerrados'], ['Desactivado', 'Desactivados']];
+      if (archivados.length) tiposChip.push(['Archivado', 'Archivados']);   // exámenes de ciclos cerrados (25/dic/2026)
+      tiposChip.forEach(function (e) {
+        var b = h('button', { type: 'button', 'class': 'exa-chip' + (f.estado === e[0] ? ' on' : '') + (e[0] === 'Archivado' ? ' exa-chip-archivo' : ''), 'aria-pressed': f.estado === e[0] ? 'true' : 'false', text: e[1] + ' ' + cuenta[e[0]] });
         b.addEventListener('click', function () { f.estado = e[0]; pintarLista(); });
         chips.appendChild(b);
       });
-      var vis = base.filter(function (m) { return f.estado === 'Todos' || estadoDeMateria(m) === f.estado; });
       lista.textContent = '';
-      if (!vis.length) { lista.appendChild(h('p', { 'class': 'empty', text: 'Ningún examen coincide con los filtros.' })); return; }
+      var esArchivo = f.estado === 'Archivado';
+      var vis = esArchivo ? arch : base.filter(function (m) { return f.estado === 'Todos' || estadoDeMateria(m) === f.estado; });
+      if (esArchivo) lista.appendChild(h('p', { 'class': 'helptext', text: 'Exámenes de ciclos cerrados. Los alumnos no los ven. «Restaurar» lo regresa a tu lista, desactivado, para reusarlo.' }));
+      if (!vis.length) {
+        lista.appendChild(h('p', { 'class': 'empty', text: !est.materias.length && !esArchivo ? 'Todavía no hay exámenes de este ciclo. Usa «Subir examen» para crear el primero.' : 'Ningún examen coincide con los filtros.' }));
+        return;
+      }
       var porBase = {};
       vis.forEach(function (m) { var b = baseDeExamen(m.nombre) || m.nombre; (porBase[b] = porBase[b] || []).push(m); });
       Object.keys(porBase).sort(function (a, b) { return clave(a) < clave(b) ? -1 : 1; }).forEach(function (b) {
@@ -1631,7 +1678,7 @@
           h('h3', { text: b }),
           h('span', { 'class': 'exa-grupo-cuenta', text: ex.length + (ex.length === 1 ? ' examen' : ' exámenes') + (abiertos ? ' · ' + abiertos + ' abierto' + (abiertos === 1 ? '' : 's') + ' ahora' : '') })
         ]));
-        ex.forEach(function (m) { lista.appendChild(filaAdministrar(m)); });
+        ex.forEach(function (m) { lista.appendChild(esArchivo ? filaArchivada(m) : filaAdministrar(m)); });
       });
     }
     pintarLista();
