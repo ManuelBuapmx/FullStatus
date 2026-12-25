@@ -1717,7 +1717,7 @@
     if(L.leyendo) h += '<p class="helptext">Leyendo «' + esc(L.archivo) + '»… puede tardar unos segundos.</p>';
     if(L.error){
       h += '<div class="exa-aviso error" style="margin-top:10px;">' + esc(L.error);
-      if(L.codigo === "falta_clave") h += '<br><br><b>Para activar la IA gratuita (una vez):</b> 1) entra a <b>aistudio.google.com</b> con tu cuenta de Google → «Get API key» → crea una clave (gratis, sin tarjeta); 2) en Supabase abre tu proyecto → Edge Functions → Secrets → agrega <b>GEMINI_API_KEY</b> con esa clave. No la pegues en ningún chat. En el plan gratuito Google puede usar lo que se le manda para mejorar sus productos. Mientras tanto, usa la lista en Excel o en PDF (no escaneado): esas se leen sin IA.';
+      if(L.codigo === "falta_clave") h += '<br><br><b>Para activar la IA gratuita (una vez):</b> 1) entra a <b>aistudio.google.com</b> con tu cuenta de Google → «Get API key» → crea una clave (gratis, sin tarjeta); 2) pégala en la pestaña <b>Clases</b> → «Conecta Gemini» (sirve también para preparar clases). No la pegues en ningún chat. En el plan gratuito Google puede usar lo que se le manda para mejorar sus productos. Mientras tanto, usa la lista en Excel o en PDF (no escaneado): esas se leen sin IA.';
       h += '</div>';
     }
     if(L.res){

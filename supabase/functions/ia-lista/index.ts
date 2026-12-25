@@ -2,7 +2,7 @@
 // PRISMAL MESH (21/dic/2026): IA · LEER LISTAS DE ALUMNOS (FullStatus Admin, Windows y APK).
 // «Necesitas empezar a implementar IA…» → primera tarea elegida por el profesor: «Importar listas».
 // PRISMAL MESH (22/dic/2026): «no voy a estar pagando una IA, quiero todo gratis» → ahora usa la IA GRATUITA de Google
-// (Gemini, plan gratis de Google AI Studio, sin tarjeta; secreto GEMINI_API_KEY). Si algún día se pone ANTHROPIC_API_KEY
+// (Gemini, plan gratis de Google AI Studio, sin tarjeta; secreto GEMINI_API_KEY o la clave pegada en la pestaña «Clases»). Si algún día se pone ANTHROPIC_API_KEY
 // y no hay clave de Gemini, usa Claude. La app ya lee sola (sin IA) el Excel y el PDF con texto: aquí solo llegan fotos,
 // PDF escaneados o listas que no se entendieron.
 // Devuelve {es_lista, grupo, materia, alumnos:[{matricula, nombre}], avisos}. No guarda nada: el profesor revisa en la app y
@@ -74,7 +74,7 @@ function mensajeErrorClaude(status: number, cuerpo: any): string {
 function mensajeErrorGemini(status: number, cuerpo: any): string {
   const m = String(cuerpo?.error?.message || "");
   const st = String(cuerpo?.error?.status || "");
-  if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de la IA gratuita (Gemini) no es válida. Crea otra en aistudio.google.com y cámbiala en los secretos de Supabase (GEMINI_API_KEY).";
+  if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de la IA gratuita (Gemini) no es válida. Crea otra en aistudio.google.com y vuelve a pegarla en la pestaña «Clases» → «Conecta Gemini».";
   if (status === 429 || st === "RESOURCE_EXHAUSTED") return "Se acabó por ahora el cupo gratuito de la IA. Espera un minuto (o hasta mañana si fueron muchas) y vuelve a intentar; mientras, usa la lista en Excel o en PDF.";
   if (/location|region|not supported/i.test(m)) return "La IA gratuita de Google no está disponible en la región del servidor.";
   if (status >= 500) return "La IA está saturada en este momento. Vuelve a intentar en un minuto.";
@@ -134,6 +134,24 @@ async function leerConGemini(clave: string, partes: Parte[]): Promise<{ ok: true
   return { ok: false, ...ultimo };
 }
 
+// PRISMAL MESH (25/dic/2026): la clave que el profesor pegó en la app (pestaña «Clases», Supabase Vault). Solo el servidor
+// la puede leer (RPC ia_clave_gemini_leer, permitida únicamente a la llave de servicio).
+async function claveDeVault(url: string): Promise<string> {
+  let servicio = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!servicio) { try { const s = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"); servicio = s.default || Object.values(s)[0] || ""; } catch (_e) { /* nada */ } }
+  if (!servicio || !url) return "";
+  try {
+    const h: Record<string, string> = { apikey: servicio, "Content-Type": "application/json" };
+    if (servicio.startsWith("eyJ")) h.Authorization = "Bearer " + servicio;
+    const r = await fetch(url + "/rest/v1/rpc/ia_clave_gemini_leer", { method: "POST", headers: h, body: "{}" });
+    if (!r.ok) return "";
+    const v = await r.json();
+    return typeof v === "string" ? v.trim() : "";
+  } catch (_e) {
+    return "";
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "metodo", mensaje: "Usa POST." }, 405);
@@ -153,11 +171,12 @@ Deno.serve(async (req: Request) => {
     return json({ error: "no_autorizado", mensaje: "No se pudo comprobar la sesión de administrador." }, 403);
   }
 
-  // 2) La clave: primero la IA gratuita (Gemini); Claude solo si no hay clave de Gemini y sí de Claude.
-  const claveGemini = Deno.env.get("GEMINI_API_KEY") ?? "";
+  // 2) La clave: primero la IA gratuita (Gemini): el secreto GEMINI_API_KEY o, desde el 25/dic/2026, la que el profesor
+  //    pegó en la pestaña «Clases» (Supabase Vault). Claude solo si no hay clave de Gemini y sí de Claude.
+  const claveGemini = (Deno.env.get("GEMINI_API_KEY") ?? "").trim() || await claveDeVault(url);
   const clave = claveGemini ? "" : (Deno.env.get("ANTHROPIC_API_KEY") ?? "");
   if (!claveGemini && !clave) {
-    return json({ error: "falta_clave", mensaje: "Falta la clave de la IA gratuita. Créala gratis en aistudio.google.com («Get API key») y guárdala en Supabase → Edge Functions → Secrets con el nombre GEMINI_API_KEY." }, 503);
+    return json({ error: "falta_clave", mensaje: "Falta la clave de la IA gratuita. Créala gratis en aistudio.google.com («Get API key») y pégala en la pestaña «Clases» → «Conecta Gemini»." }, 503);
   }
 
   // 3) El archivo.
