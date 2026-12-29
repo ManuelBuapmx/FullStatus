@@ -274,6 +274,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-29 15:40 (México) — Se elimina el usuario HELLO
+- **Pedido:** «Elimina hello, mi usuario de prueba es 123456».
+- **Supabase:** se borró el registro de HELLO (matrícula 12345, grupo 7A, ya inactivo). No tenía asistencias, calificaciones, exámenes, asignaciones ni sesiones. El usuario de prueba es **123456** (IKO NIK, grupo de prueba 12F, `config.grupo_prueba`), que ve todas las materias configuradas y todas las clases publicadas.
+- **App (`app.js`):** `corregirNombres7A` ya no agrega a HELLO a un grupo 7A.
+
 ### 2026-12-29 13:30 (México) — Clases: versión para el alumno («Para alumnos») (Supabase, Windows, APK y app del alumno)
 - **Pedido:** «¿qué verá el alumno en su aplicación?» → «Me parece perfecto» la propuesta de una versión de cada clase para el alumno, que el profesor publica cuando quiera, sin su guion, soluciones ni respuestas.
 - **Supabase:** migración `clases_version_alumno`: columnas `alumno`, `alumno_grupos`, `alumno_materias`, `alumno_publicada_en` (con restricción: publicada ⇒ con contenido), RPC `mis_clases(p_matricula, p_materia, p_token)` (sesión del alumno; solo publicadas, de su materia y su grupo; el grupo de prueba ve todas) y paso «1c» en `cerrar_ciclo` (`clases_despublicadas`). Probado con transacción revertida (todos los grupos, solo 5B, 5A en minúsculas, otra materia, grupo de prueba, despublicada, materia con otro nombre, `anon` puede llamar la RPC, el guion no sale, el paso del cierre está).

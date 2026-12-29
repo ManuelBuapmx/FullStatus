@@ -344,10 +344,8 @@
         return e.nombre.toUpperCase().replace(/[ÁÉÍÓÚ]/g, function(c){ return {"Á":"A","É":"E","Í":"I","Ó":"O","Ú":"U"}[c]; }) === "SANCHEZ NORATO JOSE ANGEL";
       });
       if(!yaEsta){ g.estudiantes.push({id: uid(), nombre: "SANCHEZ NORATO JOSE ANGEL"}); cambio = true; }
-      // HELLO (matrícula 12345) es el usuario de prueba: aparece en la lista del 7A como un alumno normal
-      // (pasar lista, calificaciones, Excel y publicación). Se agrega una sola vez si no está.
-      var yaHello = (g.estudiantes || []).some(function(e){ return e.nombre.toUpperCase().trim() === "HELLO"; });
-      if(!yaHello){ g.estudiantes.push({id: uid(), nombre: "HELLO"}); cambio = true; }
+      // PRISMAL MESH (29/dic/2026): aquí se agregaba a HELLO (matrícula 12345) como alumno del 7A. El profesor pidió
+      // eliminarlo: ya no existe en Supabase y no se vuelve a agregar. Su usuario de prueba es 123456 (grupo de prueba 12F).
     });
     return cambio;
   }
@@ -410,7 +408,7 @@
     return cambio;
   }
   var state = loadState();
-  // PRISMAL MESH (12/dic/2026): los tres arreglos puntuales de arriba (nombres del 7A y HELLO, SANDOVAL en el 10A, unidades
+  // PRISMAL MESH (12/dic/2026): los tres arreglos puntuales de arriba (nombres del 7A, SANDOVAL en el 10A, unidades
   // del 10B) son del ciclo Septiembre–Diciembre 2026. En cuanto este equipo cierra (o limpia) un ciclo ya no se aplican:
   // si no, se meterían en los grupos nuevos que se llamen igual (7A, 10A, 10B).
   var _cambioNombres = false;
