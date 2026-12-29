@@ -1,7 +1,8 @@
 /* Propiedad intelectual de PRISMAL MESH. Todos los derechos reservados.
    PRISMAL MESH (25/dic/2026): PESTAÑA «CLASES» (FullStatus Admin, Windows y APK).
    «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
-   las clases.» El profesor elige materia, unidad, Teoría o Práctica y el tema (o toca una sugerencia del plan de la
+   las clases.» (29/dic/2026: «sé muy minucioso… instrucciones claras de cómo debe fluir la clase»: guion paso a paso.)
+   El profesor elige materia, unidad, Teoría o Práctica y el tema (o toca una sugerencia del plan de la
    unidad); Gemini (gratis) le prepara la clase completa: objetivo, tiempos, guion, ejemplos, tabla de E/S, pasos,
    solución en LAD y FBD, pase a hardware, errores comunes, actividad, lista de cotejo, consejos solo para él y lo que
    debe verificar en el manual. La puede ajustar («hazla más corta»…), copiar y guardar.
@@ -338,10 +339,30 @@
     if (c.objetivo) L.push('', 'Objetivo: ' + c.objetivo);
     if (c.resumen) L.push(c.resumen);
     lista('Verifica antes de la clase', c.verificar);
-    if (c.momentos && c.momentos.length) { L.push('', 'CÓMO VA LA CLASE'); c.momentos.forEach(function (x) { L.push('- ' + x.nombre + ' (' + x.minutos + ' min). Tú: ' + x.docente + ' Alumnos: ' + x.alumnos); }); }
-    lista('Materiales', c.materiales);
+    lista('Antes de la clase: prepara', c.preparacion);
+    lista('Lleva', c.materiales);
+    if (c.momentos && c.momentos.length) {
+      L.push('', 'CÓMO VA LA CLASE');
+      var ini = 0;
+      c.momentos.forEach(function (x) {
+        var fin = ini + (Number(x.minutos) || 0);
+        L.push('', ini + '–' + fin + ' min · ' + x.nombre + (x.proposito ? ' — ' + x.proposito : ''));
+        ini = fin;
+        var pasos = Array.isArray(x.pasos) ? x.pasos : [];
+        if (pasos.length) pasos.forEach(function (p, i) {
+          L.push('  ' + (i + 1) + '. ' + (p.hacer || ''));
+          if (p.decir) L.push('     Di: «' + p.decir + '»');
+          if (p.pizarron) L.push('     Pizarrón:\n' + String(p.pizarron).split('\n').map(function (r) { return '       ' + r; }).join('\n'));
+          if (p.preguntar) L.push('     Pregunta: ' + p.preguntar + (p.respuesta ? '  (Esperas: ' + p.respuesta + ')' : ''));
+        });
+        else if (x.docente) L.push('  Tú: ' + x.docente);
+        if (x.alumnos) L.push('  Alumnos: ' + x.alumnos);
+        if (x.revisa) L.push('  Antes de seguir: ' + x.revisa);
+        if (x.transicion) L.push('  Para pasar: «' + x.transicion + '»');
+      });
+    }
     lista('Seguridad', c.seguridad);
-    if (c.explicacion && c.explicacion.length) { L.push('', 'EXPLICACIÓN'); c.explicacion.forEach(function (x) { L.push('', x.subtitulo, x.texto); }); }
+    if (c.explicacion && c.explicacion.length) { L.push('', 'LO QUE DEBES DOMINAR'); c.explicacion.forEach(function (x) { L.push('', x.subtitulo, x.texto); }); }
     lista('Ejemplos', c.ejemplos);
     if (c.tabla_es && c.tabla_es.length) { L.push('', 'TABLA DE E/S'); c.tabla_es.forEach(function (x) { L.push('- ' + x.direccion + ' | ' + x.tipo + ' | ' + x.dispositivo); }); }
     if (c.pasos && c.pasos.length) { L.push('', 'PASOS PARA LOS ALUMNOS'); c.pasos.forEach(function (x, i) { L.push((i + 1) + '. ' + x.titulo + ': ' + x.detalle); }); }
@@ -352,6 +373,7 @@
     if (c.material && c.material.length) { c.material.forEach(function (x) { L.push('', (x.titulo || 'Material').toUpperCase(), x.contenido || ''); }); }
     if (c.lista_cotejo && c.lista_cotejo.length) { L.push('', 'LISTA DE COTEJO'); c.lista_cotejo.forEach(function (x) { L.push('- ' + x.criterio + ' (' + x.puntos + ' pts)'); }); }
     lista('Preguntas de cierre', c.preguntas_cierre);
+    if (c.dudas_alumnos && c.dudas_alumnos.length) { L.push('', 'DUDAS QUE SUELEN TENER'); c.dudas_alumnos.forEach(function (x) { L.push('- ' + x.pregunta, '  ' + x.respuesta); }); }
     lista('Para ti', c.tips_docente);
     return L.join('\n');
   }
@@ -475,6 +497,35 @@
     return h + '</div>';
   }
 
+  // Guion de la clase: la ruta (minuto de inicio y fin de cada momento) y cada momento con sus pasos.
+  function htmlGuion(c) {
+    var inicio = 0, total = c.momentos.reduce(function (s, x) { return s + (Number(x.minutos) || 0); }, 0);
+    var rangos = c.momentos.map(function (x) { var a = inicio; inicio += Number(x.minutos) || 0; return [a, inicio]; });
+    var ruta = '<ol class="cls-ruta" aria-label="Ruta de la clase">' + c.momentos.map(function (x, i) {
+      return '<li><span>' + rangos[i][0] + '–' + rangos[i][1] + '</span>' + esc(x.nombre) + '</li>'; }).join('') + '</ol>';
+    var tarjetas = c.momentos.map(function (x, i) {
+      var pasos = Array.isArray(x.pasos) ? x.pasos : [];
+      var h = '<li class="cls-mom"><div class="cls-mom-cab"><span class="cls-min">' + rangos[i][0] + '–' + rangos[i][1] + ' min</span><strong>' + esc(x.nombre) + '</strong></div>';
+      if (x.proposito) h += '<p class="cls-prop">' + esc(x.proposito) + '</p>';
+      if (pasos.length) {
+        h += '<ol class="cls-guion">' + pasos.map(function (p) {
+          var arte = /--|\|/.test(p.pizarron || '');
+          return '<li>' + (p.hacer ? '<p class="cls-hacer">' + esc(p.hacer) + '</p>' : '') +
+            (p.decir ? '<blockquote class="cls-decir"><span>Di</span>' + esc(p.decir) + '</blockquote>' : '') +
+            (p.pizarron ? '<div class="cls-piz"><span>Pizarrón</span><pre' + (arte ? ' class="cls-arte"' : '') + '>' + esc(p.pizarron) + '</pre></div>' : '') +
+            (p.preguntar ? '<div class="cls-preg"><span>Pregunta</span><p>' + esc(p.preguntar) + '</p>' + (p.respuesta ? '<p class="cls-resp"><b>Esperas:</b> ' + esc(p.respuesta) + '</p>' : '') + '</div>' : '') +
+            '</li>';
+        }).join('') + '</ol>';
+      } else if (x.docente) h += '<p><b>Tú:</b> ' + esc(x.docente) + '</p>';
+      if (x.alumnos) h += '<p class="cls-alum"><b>Alumnos:</b> ' + esc(x.alumnos) + '</p>';
+      if (x.revisa) h += '<p class="cls-revisa">' + ICONO.palomita + '<span><b>Antes de seguir:</b> ' + esc(x.revisa) + '</span></p>';
+      if (x.transicion) h += '<p class="cls-trans"><b>Para pasar:</b> «' + esc(x.transicion.replace(/^[«"]|[»"]$/g, '')) + '»</p>';
+      return h + '</li>';
+    }).join('');
+    return seccion('Cómo va la clase', ruta + '<ol class="cls-tiempos">' + tarjetas + '</ol>' +
+      (total && total !== Number(c.duracion_min) ? '<p class="cls-nota">Los tiempos suman ' + total + ' min.</p>' : ''), 'cls-flujo');
+  }
+
   function htmlClase() {
     var c = est.clase, m = est.meta || {};
     if (est.generando && !c) {
@@ -504,18 +555,19 @@
     if (est.error) h += '<p class="cls-error">' + esc(est.error) + '</p>';
 
     if (c.verificar && c.verificar.length) h += seccion('Verifica antes de la clase', ul(c.verificar), 'cls-verificar', ICONO.alerta);
-    if (c.momentos && c.momentos.length) {
-      var total = c.momentos.reduce(function (s, x) { return s + (Number(x.minutos) || 0); }, 0);
-      h += seccion('Cómo va la clase', '<ol class="cls-tiempos">' + c.momentos.map(function (x) {
-        return '<li><div class="cls-mom-cab"><span class="cls-min">' + esc(x.minutos) + ' min</span><strong>' + esc(x.nombre) + '</strong></div>' +
-          (x.docente ? '<p><b>Tú:</b> ' + esc(x.docente) + '</p>' : '') + (x.alumnos ? '<p><b>Alumnos:</b> ' + esc(x.alumnos) + '</p>' : '') + '</li>';
-      }).join('') + '</ol>' + (total && total !== Number(c.duracion_min) ? '<p class="cls-nota">Los tiempos suman ' + total + ' min.</p>' : ''));
+    // Antes de la clase: lo que se prepara y lo que se lleva.
+    if ((c.preparacion && c.preparacion.length) || (c.materiales && c.materiales.length)) {
+      h += seccion('Antes de la clase', (c.preparacion && c.preparacion.length ? '<h4>Prepara</h4>' + ul(c.preparacion, 'cls-check-lista') : '') +
+        (c.materiales && c.materiales.length ? '<h4>Lleva</h4>' + ul(c.materiales) : ''), 'cls-antes');
     }
-    if (c.materiales && c.materiales.length) h += seccion('Materiales', ul(c.materiales));
     if (c.seguridad && c.seguridad.length) h += seccion('Seguridad', ul(c.seguridad), 'cls-seguridad', ICONO.escudo);
-    if (c.explicacion && c.explicacion.length) h += seccion(c.tipo === 'practica' ? 'Lo que explicas antes' : 'Explicación', c.explicacion.map(function (x) {
+    // PRISMAL MESH (29/dic/2026): «instrucciones claras de cómo debe fluir la clase»: el guion paso a paso de cada momento.
+    if (c.momentos && c.momentos.length) h += htmlGuion(c);
+    if (c.explicacion && c.explicacion.length) h += seccion(c.tipo === 'practica' ? 'Lo que explicas antes' : 'Lo que debes dominar', c.explicacion.map(function (x) {
       return '<div class="cls-exp"><h4>' + esc(x.subtitulo) + '</h4>' + parrafos(x.texto) + '</div>'; }).join(''));
     if (c.ejemplos && c.ejemplos.length) h += seccion('Ejemplos', c.ejemplos.map(function (x) { return '<div class="cls-ej">' + parrafos(x) + '</div>'; }).join(''));
+    if (c.dudas_alumnos && c.dudas_alumnos.length) h += seccion('Dudas que suelen tener', '<dl class="cls-dudas">' + c.dudas_alumnos.map(function (x) {
+      return '<dt>' + esc(x.pregunta) + '</dt><dd>' + parrafos(x.respuesta) + '</dd>'; }).join('') + '</dl>');
     if (c.tabla_es && c.tabla_es.length) h += seccion('Tabla de entradas y salidas', '<div class="cls-tabla"><table><thead><tr><th>Dirección</th><th>Tipo</th><th>Dispositivo</th></tr></thead><tbody>' +
       c.tabla_es.map(function (x) { return '<tr><td><b>' + esc(x.direccion) + '</b></td><td>' + esc(x.tipo) + '</td><td>' + esc(x.dispositivo) + '</td></tr>'; }).join('') + '</tbody></table></div>');
     if (c.pasos && c.pasos.length) h += seccion('Pasos para los alumnos', '<ol class="cls-pasos">' + c.pasos.map(function (x) {

@@ -7,6 +7,10 @@
 // fetch», apagado «EarlyDrop»). Ahora: Gemini piensa en nivel bajo (thinkingLevel LOW; si el modelo no lo acepta, sin él),
 // tiempo máximo de 135 s con un aviso claro, y si la app lo pide ({latido:true}) la respuesta sale de inmediato y manda un
 // espacio cada 8 s hasta que llega la clase (JSON con espacios al inicio; los errores van en {error, mensaje}).
+// Versión 4 (29/dic/2026): «sé muy minucioso con los detalles de las clases… quiero ver teoría pero para el profesor con
+// instrucciones claras de cómo debe fluir la clase». Cada momento trae ahora su guion paso a paso (qué hacer, qué decir,
+// qué escribir en el pizarrón, qué preguntar y qué respuesta esperar), cómo saber si ya se puede avanzar y la frase para
+// pasar al siguiente; además «preparacion» (antes de la clase) y «dudas_alumnos» (preguntas típicas con su respuesta).
 // «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
 // las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
 // (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
@@ -26,7 +30,7 @@
 
 const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
   .split(",").map((m) => m.trim()).filter(Boolean);
-const LIMITE_MS = Number(Deno.env.get("IA_LIMITE_MS") || 135000);   // antes del límite de 150 s de las funciones de Supabase
+const LIMITE_MS = Number(Deno.env.get("IA_LIMITE_MS") || 140000);   // antes del límite de 150 s de las funciones de Supabase
 const LATIDO_MS = Number(Deno.env.get("IA_LATIDO_MS") || 8000);
 
 const CORS: Record<string, string> = {
@@ -51,10 +55,27 @@ const ESQUEMA = {
     duracion_min: { type: "INTEGER" },
     resumen: S("De qué trata la clase, en 1 o 2 líneas"),
     materiales: LISTA("Lo que hay que llevar o tener listo"),
+    preparacion: LISTA("Antes de la clase (el día anterior y 10 minutos antes): qué imprimir y cuántas copias, qué abrir o probar, qué dejar listo"),
     momentos: {
-      type: "ARRAY", description: "Cómo va la clase, en orden. Los minutos suman la duración.",
-      items: { type: "OBJECT", properties: { nombre: S("Inicio, Desarrollo, Práctica, Cierre…"), minutos: { type: "INTEGER" },
-        docente: S("Qué hace el profesor"), alumnos: S("Qué hacen los alumnos") }, required: ["nombre", "minutos", "docente", "alumnos"] },
+      type: "ARRAY", description: "El guion de la clase para el profesor, en orden. Los minutos suman la duración.",
+      items: { type: "OBJECT", properties: {
+        nombre: S("Nombre del momento: Inicio, Explicación de…, Ejercicio guiado, Cierre…"), minutos: { type: "INTEGER" },
+        proposito: S("Para qué sirve este momento, en una línea"),
+        docente: S("Resumen de lo que hace el profesor, en una línea"),
+        pasos: {
+          type: "ARRAY", description: "De 3 a 7 acciones del profesor, en orden, con detalle suficiente para seguirlas sin preparar nada más",
+          items: { type: "OBJECT", properties: {
+            hacer: S("La acción, en imperativo y concreta: «Dibuja en el pizarrón…», «Reparte…», «Pide que…»"),
+            decir: S("La frase que el profesor puede decir tal cual (vacío si no hace falta)"),
+            pizarron: S("Lo que escribe o dibuja en el pizarrón, con sus datos y etiquetas (vacío si nada)"),
+            preguntar: S("La pregunta que lanza al grupo (vacío si ninguna)"),
+            respuesta: S("La respuesta que espera a esa pregunta (vacío si no hay pregunta)"),
+          }, required: ["hacer"] },
+        },
+        alumnos: S("Qué hacen los alumnos en este momento"),
+        revisa: S("Cómo sabe el profesor que ya puede avanzar (señal observable)"),
+        transicion: S("La frase para pasar al siguiente momento (vacío en el último)"),
+      }, required: ["nombre", "minutos", "proposito", "docente", "pasos", "alumnos", "revisa"] },
     },
     explicacion: {
       type: "ARRAY", description: "Guion de lo que el profesor explica, por partes",
@@ -77,6 +98,10 @@ const ESQUEMA = {
     pase_hardware: LISTA("Lo que se revisa en el simulador antes de pasar al LOGO! físico (vacío si no aplica)"),
     errores_comunes: LISTA("Errores típicos de los alumnos y cómo detectarlos"),
     preguntas_cierre: LISTA("Preguntas para cerrar o comprobar lo aprendido"),
+    dudas_alumnos: {
+      type: "ARRAY", description: "De 3 a 6 preguntas que suelen hacer los alumnos en este tema, con la respuesta que les da el profesor",
+      items: { type: "OBJECT", properties: { pregunta: S("La duda tal como la diría un alumno"), respuesta: S("Respuesta corta y correcta") }, required: ["pregunta", "respuesta"] },
+    },
     actividad: { type: "OBJECT", properties: { instrucciones: S("Qué entregan o hacen los alumnos"), entregable: S("Evidencia concreta") }, required: ["instrucciones", "entregable"] },
     lista_cotejo: {
       type: "ARRAY", description: "Criterios observables que suman 100 puntos (vacío si no se evalúa)",
@@ -89,10 +114,10 @@ const ESQUEMA = {
     tips_docente: LISTA("Consejos solo para el profesor: qué preparar antes, qué suele confundir, plan B si falla el equipo"),
     verificar: LISTA("SOLO datos técnicos (cifras, modelos, menús, normas) que conviene confirmar en el manual o la ficha técnica"),
   },
-  required: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
-    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
-  propertyOrdering: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
-    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
+  required: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "preparacion", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "dudas_alumnos", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
+  propertyOrdering: ["titulo", "tipo", "objetivo", "duracion_min", "resumen", "preparacion", "materiales", "momentos", "explicacion", "ejemplos", "seguridad",
+    "tabla_es", "pasos", "solucion", "pase_hardware", "errores_comunes", "preguntas_cierre", "dudas_alumnos", "actividad", "lista_cotejo", "material", "tips_docente", "verificar"],
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -106,7 +131,11 @@ Cómo escribir:
 - «verificar» es SOLO para datos técnicos dudosos (cifras, modelos, menús, normas) que se confirman en un manual o una ficha técnica. Lo que hay que preparar o conseguir (rotular estaciones, imprimir hojas, revisar el equipo) va en «tips_docente». Si no hay datos dudosos, «verificar» va vacío.
 - No inventes personas, puestos, recursos, fechas ni porcentajes que el profesor no te dio (jefe de taller, almacén, existencias, ponderaciones, fechas de corte). Si la clase los necesita, escribe «[define tú: …]».
 - «objetivo»: una sola oración de máximo 25 palabras con algo que el alumno HACE y se puede observar (resuelve, programa, cablea, explica, compara), no «conocer», «asimilar» ni «comprender».
-- En «momentos», «docente» y «alumnos» son frases cortas (máximo 30 palabras cada una); el detalle va en «explicacion».
+- SÉ MINUCIOSO. El profesor da esta materia por primera vez y va a seguir la clase desde el celular: tiene que poder darla leyendo solo esto, sin preparar nada más.
+- «momentos» es el guion de la clase. En cada momento: «proposito» (para qué sirve), «docente» (resumen en una línea) y «pasos»: de 3 a 7 acciones en orden, en imperativo y concretas. En cada paso: «hacer» (la acción exacta: qué dibuja, qué reparte, a quién le pide qué y cuánto tiempo da), «decir» (la frase que puede decir tal cual, en tono natural de salón), «pizarron» (lo que escribe o dibuja, con los datos, etiquetas y valores exactos; si es una tabla o diagrama, escríbelo completo), «preguntar» (la pregunta al grupo) y «respuesta» (la respuesta correcta que espera). Usa ejemplos con números y nombres concretos, no «un ejemplo de…». Cierra cada momento con «alumnos» (qué hacen), «revisa» (la señal observable para avanzar, por ejemplo «al menos 3 equipos tienen bien la tabla») y «transicion» (la frase para pasar al siguiente; vacía en el último).
+- «preparacion»: lo que el profesor hace antes de la clase, concreto (qué imprimir y cuántas copias si lo sabes, qué archivo abrir, qué probar en el equipo).
+- «explicacion» es lo que el profesor debe dominar para dar la clase: por cada parte, la idea explicada con la profundidad suficiente para no buscar en otro lado (definición, cómo explicarlo con una analogía, un ejemplo con datos y el error típico).
+- «dudas_alumnos»: de 3 a 6 preguntas que suelen hacer los alumnos en este tema, con la respuesta corta que les da el profesor.
 - Palabras de todos los días y buena ortografía: nada de «socializar», «asimilar», «instrumento», «coadyuvar» ni palabras que no existen; di «relevadores», «examen», «compartir».
 - «material»: si la clase aplica una evaluación (diagnóstico, examen corto, quiz) escribe TODOS los reactivos completos y al final sus respuestas; si presenta un reglamento, escribe el reglamento completo; si deja una hoja de trabajo, escríbela. Que se pueda imprimir tal cual. Si no hace falta, va vacío.
 - No uses nombres de alumnos reales.
@@ -186,7 +215,7 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
     for (let intento = 0; intento < 3; intento++) {
       const resta = fin - Date.now();
       if (resta < 15000) return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar, o pide una clase más corta o sin tanto material." };
-      const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 16000, temperature: 0.6 };
+      const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 24000, temperature: 0.6 };
       if (conEsquema) generationConfig.responseSchema = ESQUEMA;
       if (pensarPoco) generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
       let resp: Response;
@@ -253,17 +282,21 @@ function conLatido(trabajo: Promise<unknown>): Response {
 const FORMA_TEXTO = `
 
 Responde SOLO con un objeto JSON (sin texto antes ni después) con exactamente estas claves:
-{"titulo":"","tipo":"teoria|practica","objetivo":"","duracion_min":120,"resumen":"","materiales":[],"momentos":[{"nombre":"","minutos":0,"docente":"","alumnos":""}],"explicacion":[{"subtitulo":"","texto":""}],"ejemplos":[],"seguridad":[],"tabla_es":[{"direccion":"","tipo":"","dispositivo":""}],"pasos":[{"titulo":"","detalle":""}],"solucion":[{"lenguaje":"","texto":""}],"pase_hardware":[],"errores_comunes":[],"preguntas_cierre":[],"actividad":{"instrucciones":"","entregable":""},"lista_cotejo":[{"criterio":"","puntos":0}],"material":[{"titulo":"","contenido":""}],"tips_docente":[],"verificar":[]}`;
+{"titulo":"","tipo":"teoria|practica","objetivo":"","duracion_min":120,"resumen":"","preparacion":[],"materiales":[],"momentos":[{"nombre":"","minutos":0,"proposito":"","docente":"","pasos":[{"hacer":"","decir":"","pizarron":"","preguntar":"","respuesta":""}],"alumnos":"","revisa":"","transicion":""}],"explicacion":[{"subtitulo":"","texto":""}],"ejemplos":[],"seguridad":[],"tabla_es":[{"direccion":"","tipo":"","dispositivo":""}],"pasos":[{"titulo":"","detalle":""}],"solucion":[{"lenguaje":"","texto":""}],"pase_hardware":[],"errores_comunes":[],"preguntas_cierre":[],"dudas_alumnos":[{"pregunta":"","respuesta":""}],"actividad":{"instrucciones":"","entregable":""},"lista_cotejo":[{"criterio":"","puntos":0}],"material":[{"titulo":"","contenido":""}],"tips_docente":[],"verificar":[]}`;
 
 // Deja la clase con la forma exacta que dibuja la app, aunque Gemini omita algo.
 function normalizar(c: any, tipo: string, duracion: number) {
   const txt = (v: unknown, max = 4000) => String(v ?? "").replace(/\s+$/g, "").slice(0, max);
-  const lista = (v: unknown, max = 30) => (Array.isArray(v) ? v : []).map((x) => txt(x, 1500)).filter(Boolean).slice(0, max);
+  const lista = (v: unknown, max = 30) => (Array.isArray(v) ? v : []).map((x) => txt(x, 3000)).filter(Boolean).slice(0, max);
   const objetos = (v: unknown, campos: string[], max = 40) => (Array.isArray(v) ? v : []).filter((x) => x && typeof x === "object")
     .map((x: any) => { const o: Record<string, string> = {}; campos.forEach((k) => { o[k] = txt(x[k]); }); return o; })
     .filter((o) => campos.some((k) => o[k])).slice(0, max);
   const momentos = (Array.isArray(c?.momentos) ? c.momentos : []).filter((x: any) => x && typeof x === "object").slice(0, 12)
-    .map((x: any) => ({ nombre: txt(x.nombre, 80), minutos: Math.max(0, Math.min(600, Math.round(Number(x.minutos) || 0))), docente: txt(x.docente), alumnos: txt(x.alumnos) }));
+    .map((x: any) => ({
+      nombre: txt(x.nombre, 120), minutos: Math.max(0, Math.min(600, Math.round(Number(x.minutos) || 0))),
+      proposito: txt(x.proposito, 400), docente: txt(x.docente), alumnos: txt(x.alumnos), revisa: txt(x.revisa, 600), transicion: txt(x.transicion, 600),
+      pasos: objetos(x.pasos, ["hacer", "decir", "pizarron", "preguntar", "respuesta"], 10).filter((p) => p.hacer || p.decir || p.pizarron),
+    }));
   const cotejo = (Array.isArray(c?.lista_cotejo) ? c.lista_cotejo : []).filter((x: any) => x && typeof x === "object" && x.criterio).slice(0, 20)
     .map((x: any) => ({ criterio: txt(x.criterio, 400), puntos: Math.max(0, Math.min(100, Math.round(Number(x.puntos) || 0))) }));
   const act = c?.actividad && typeof c.actividad === "object" ? c.actividad : {};
@@ -273,6 +306,7 @@ function normalizar(c: any, tipo: string, duracion: number) {
     objetivo: txt(c?.objetivo, 600),
     duracion_min: Math.max(10, Math.min(600, Math.round(Number(c?.duracion_min) || duracion))),
     resumen: txt(c?.resumen, 800),
+    preparacion: lista(c?.preparacion),
     materiales: lista(c?.materiales),
     momentos,
     explicacion: objetos(c?.explicacion, ["subtitulo", "texto"], 20),
@@ -284,6 +318,7 @@ function normalizar(c: any, tipo: string, duracion: number) {
     pase_hardware: lista(c?.pase_hardware),
     errores_comunes: lista(c?.errores_comunes),
     preguntas_cierre: lista(c?.preguntas_cierre),
+    dudas_alumnos: objetos(c?.dudas_alumnos, ["pregunta", "respuesta"], 10),
     actividad: { instrucciones: txt(act.instrucciones, 2000), entregable: txt(act.entregable, 600) },
     lista_cotejo: cotejo,
     material: (Array.isArray(c?.material) ? c.material : []).filter((x: any) => x && typeof x === "object" && (x.titulo || x.contenido)).slice(0, 8)
@@ -359,7 +394,7 @@ Deno.serve(async (req: Request) => {
     const instruccion = String(cuerpo?.instruccion || "").trim().slice(0, 1000);
     if (!instruccion) return json({ error: "entrada", mensaje: "Escribe qué le cambio a la clase." }, 400);
     let previa = "";
-    try { previa = JSON.stringify(cuerpo?.clase || {}).slice(0, 60000); } catch (_e) { previa = "{}"; }
+    try { previa = JSON.stringify(cuerpo?.clase || {}).slice(0, 150000); } catch (_e) { previa = "{}"; }
     pedido += "\nEsta es la clase que ya tiene (JSON):\n" + previa + "\n\nAplica SOLO este cambio y devuelve la clase completa con la misma forma, conservando lo demás: " + instruccion;
   } else if (accion !== "generar") {
     return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);

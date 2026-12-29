@@ -897,7 +897,7 @@ html.vista-celular .cls-izq{gap:14px;}
 .cls-seguridad{background:#FDF1F1;border:1.5px solid #F5C2C4;border-radius:16px;padding:12px 14px;color:#8E1B20;}
 .cls-tips{background:var(--bg);border-left:5px solid var(--brand-accent);border-radius:0 16px 16px 0;padding:12px 14px;}
 .cls-tiempos{list-style:none;padding:0 !important;display:flex;flex-direction:column;gap:8px;}
-.cls-tiempos li{padding:10px 12px;border:1.5px solid var(--line);border-radius:14px;margin:0;max-width:none;}
+.cls-tiempos > li{padding:10px 12px;border:1.5px solid var(--line);border-radius:14px;margin:0;max-width:none;}
 .cls-mom-cab{display:flex;align-items:center;gap:10px;margin-bottom:4px;}
 .cls-mom-cab strong{line-height:1.3;}
 .cls-tiempos p{margin:4px 0 0;font-size:.9rem;}
@@ -939,3 +939,42 @@ html.vista-celular .cls-acciones .cls-guardar, html.vista-celular .cls-acciones 
 html.vista-celular .cls-izq{display:contents;}
 html.vista-celular .cls-form{order:1;} html.vista-celular .cls-der{order:2;} html.vista-celular .cls-mias{order:3;}
 @media (max-width:900px){ .cls-izq{display:contents;} .cls-form{order:1;} .cls-der{order:2;} .cls-mias{order:3;} }
+
+/* PRISMAL MESH (29/dic/2026): guion de la clase para el profesor (qué hacer, qué decir, pizarrón, pregunta y respuesta). */
+.cls-antes h4{margin:10px 0 4px;}
+.cls-antes h4:first-of-type{margin-top:0;}
+.cls-ruta{list-style:none;padding:0 !important;margin:0 0 12px !important;display:flex;flex-wrap:wrap;gap:6px;}
+.cls-ruta li{margin:0;display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-radius:99px;background:var(--bg);font-size:.8rem;font-weight:600;color:var(--ink-2);max-width:none;}
+.cls-ruta li span{display:inline-grid;place-items:center;min-width:44px;height:22px;padding:0 6px;border-radius:99px;background:var(--brand-primary);color:#fff;font-size:.72rem;font-weight:700;}
+.cls-tiempos{gap:12px !important;}
+.cls-mom{padding:12px 14px 14px !important;}
+.cls-prop{margin:2px 0 8px !important;color:var(--ink-soft);font-size:.88rem;}
+.cls-guion{counter-reset:paso;list-style:none;padding:0 !important;margin:0 0 8px !important;display:flex;flex-direction:column;gap:10px;}
+.cls-guion > li{counter-increment:paso;position:relative;padding-left:34px;margin:0;max-width:none;}
+.cls-guion > li::before{content:counter(paso);position:absolute;left:0;top:1px;width:24px;height:24px;border-radius:50%;background:var(--brand-accent);color:var(--ink);font-weight:700;font-size:.8rem;display:grid;place-items:center;}
+.cls-hacer{margin:0 0 6px !important;font-weight:600;color:var(--ink);font-size:.93rem !important;line-height:1.45;}
+.cls-decir{margin:0 0 6px;padding:8px 12px;border-left:4px solid var(--brand-accent);background:var(--accent-soft);border-radius:0 12px 12px 0;font-size:.9rem;line-height:1.5;color:var(--ink);}
+.cls-decir span, .cls-piz > span, .cls-preg > span{display:block;font-size:.7rem;font-weight:700;letter-spacing:.02em;color:var(--ink-soft);margin-bottom:2px;}
+.cls-decir span{color:var(--accent-texto);}
+.cls-piz{margin:0 0 6px;padding:8px 12px;border:1.5px solid #CBD2E0;border-radius:12px;background:#fff;}
+/* Lo del pizarrón conserva sus renglones y columnas (tablas con espacios, diagramas): si no cabe, se recorre de lado. */
+.cls-piz pre{margin:0;white-space:pre;overflow-x:auto;font:500 .8rem/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--ink);}
+.cls-preg{margin:0 0 6px;padding:8px 12px;border-radius:12px;background:#ECE8FD;}
+.cls-preg > span{color:#4B33B8;}
+.cls-preg p{margin:0 !important;font-size:.9rem;}
+.cls-resp{margin-top:4px !important;color:#14653A;}
+.cls-alum{margin:8px 0 0 !important;font-size:.9rem;}
+.cls-revisa{display:flex;gap:8px;align-items:flex-start;margin:8px 0 0 !important;padding:8px 12px;border-radius:12px;background:#E7F5EC;color:#14653A;font-size:.88rem;}
+.cls-revisa svg{flex:0 0 auto;margin-top:3px;}
+.cls-trans{margin:8px 0 0 !important;font-size:.88rem;color:var(--ink-2);font-style:italic;}
+.cls-trans b{font-style:normal;}
+.cls-check-lista{list-style:none;padding-left:0 !important;}
+.cls-check-lista li{position:relative;padding-left:26px;}
+.cls-check-lista li::before{content:"";position:absolute;left:2px;top:4px;width:14px;height:14px;border:2px solid var(--ink-soft);border-radius:4px;}
+.cls-dudas{margin:0;}
+.cls-dudas dt{font-weight:700;margin:10px 0 2px;}
+.cls-dudas dt:first-child{margin-top:0;}
+.cls-dudas dt::before{content:"«";} .cls-dudas dt::after{content:"»";}
+.cls-dudas dd{margin:0 0 0 0;color:var(--ink-2);}
+.cls-dudas dd p{margin:0 0 4px;}
+html.vista-celular .cls-guion > li{padding-left:30px;}
