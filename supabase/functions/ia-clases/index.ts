@@ -17,6 +17,14 @@
 // Versión 6 (29/dic/2026): «¿no opinas nada de que da por hecho que los alumnos saben qué es un PLC?». Ningún concepto nuevo
 // se da por sabido (se explica la primera vez, antes de usarlo); en PLC es su primer contacto con la materia, y la clase 1
 // explica qué es un PLC y para qué sirve, con el LOGO! en la mano, antes del diagnóstico y del reglamento.
+// Versión 7 (29/dic/2026): «sé muy estricto en las reglas para Gemini y oblígalo a aprender de sus errores y no perder el
+// hilo». Gemini no recuerda nada entre pedidos, así que:
+//   1) REVISIÓN AUTOMÁTICA: cada clase se revisa con reglas en código (revisar()); si falla algo, Gemini la corrige en una
+//      segunda vuelta (solo los campos con error) antes de devolverla; lo que siga mal va en «revision.pendientes».
+//   2) LECCIONES (tabla ia_lecciones): cada error que encuentra la revisión se registra (ia_leccion_registrar, «veces») y,
+//      junto con las correcciones que el profesor pidió recordar, se le manda a Gemini en CADA pedido.
+//   3) EL HILO: se le manda el resumen de las clases que el profesor ya guardó de esta unidad y la anterior, con reglas para
+//      continuar sin repetir, sin adelantar y retomando lo pendiente.
 // «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
 // las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
 // (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
@@ -30,9 +38,10 @@
 // Acciones (POST, JSON):
 //   {accion:"estado"}  → {configurada, origen}
 //   {accion:"generar", materia, unidad, unidad_titulo, tipo:"teoria"|"practica", tema, duracion_min, notas}
-//   {accion:"ajustar", ...lo mismo, clase:{…la clase actual…}, instruccion:"hazla más corta"}
+//   {accion:"ajustar", ...lo mismo, clase:{…la clase actual…}, instruccion:"hazla más corta", clase_id (si ya está guardada)}
 //   (+ latido:true para la respuesta con espacios de mantenimiento; versión 3)
-//   → {ok, clase:{…}, modelo, uso}. No guarda nada: la app la muestra y el profesor decide si la guarda (tabla clases_ia).
+//   → {ok, clase:{…}, modelo, uso, revision:{corregidas, pendientes, lecciones, hilo}}. No guarda la clase: la app la
+//   muestra y el profesor decide si la guarda (tabla clases_ia). Sí registra en ia_lecciones los errores que encontró.
 
 const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
   .split(",").map((m) => m.trim()).filter(Boolean);
@@ -165,7 +174,7 @@ REGLAS DEL LABORATORIO (respétalas siempre):
 
 FICHA VERIFICADA (manual de sistema LOGO! de Siemens y ayuda de LOGO!Soft Comfort):
 - Módulo base LOGO! 8: 8 entradas digitales y 4 salidas, más 1 puerto Ethernet. En 12/24RCE y 24CE, I1, I2, I7 e I8 pueden usarse como analógicas 0–10 V (I7=AI1, I8=AI2, I1=AI3, I2=AI4). I3–I6 son entradas rápidas.
-- Máximo del sistema 0BA8: 24 ED, 20 SD, 8 EA, 8 SA. Programa de hasta 400 bloques. LOGO! 9 (abril de 2026) tiene hasta 800 bloques, pero el laboratorio usa LOGO! 8.
+- Máximo del sistema 0BA8: 24 ED, 20 SD, 8 EA, 8 SA. Programa de hasta 400 bloques. LOGO! 9 (abril de 2026) tiene hasta 800 bloques. El modelo del laboratorio sigue sin confirmarse.
 - Nomenclatura: 12/24 = alimentación 12/24 V DC; R = salidas de relé (sin R, transistor); C = reloj; E = Ethernet; o = sin display.
 - 12/24RCE: señal 0 por debajo de 5 V DC y señal 1 por arriba de 8.5 V DC. Entradas con acción P: sensores PNP de 3 hilos (café a L+, azul a M, negro a la entrada). NPN solo en 24RCE/24RCEo o DM8 24R. Los sensores de 2 hilos no se conectan directo. La fuente de los sensores y el LOGO! comparten M.
 - Para 4–20 mA se necesita el módulo AM2; para PT100/PT1000, AM2 RTD; salidas analógicas, AM2 AQ. Otros módulos: DM8 (4 ED/4 SD) y DM16 (8 ED/8 SD).
@@ -216,12 +225,13 @@ function leerJson(texto: string): any {
   return null;
 }
 
-async function pedirAGemini(clave: string, sistema: string, pedido: string) {
+// esquema: true = la clase completa con ESQUEMA (o, si el modelo no lo acepta, con FORMA_TEXTO); false = JSON libre (la
+// corrección de la revisión). fin: hora límite compartida por todas las vueltas.
+async function pedirAGemini(clave: string, sistema: string, pedido: string, esquema = true, fin = Date.now() + LIMITE_MS) {
   let ultimo = { status: 502, mensaje: "Gemini no respondió." };
-  const fin = Date.now() + LIMITE_MS;
   for (const modelo of MODELOS_GEMINI) {
     // Primero con esquema y pensando poco; si el modelo rechaza alguna de las dos cosas (400), se reintenta sin ella.
-    let conEsquema = true, pensarPoco = true;
+    let conEsquema = esquema, pensarPoco = true;
     for (let intento = 0; intento < 3; intento++) {
       const resta = fin - Date.now();
       if (resta < 15000) return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar, o pide una clase más corta o sin tanto material." };
@@ -234,7 +244,7 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
           method: "POST",
           headers: { "x-goog-api-key": clave, "content-type": "application/json" },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sistema + (conEsquema ? "" : FORMA_TEXTO) }] },
+            systemInstruction: { parts: [{ text: sistema + (conEsquema || !esquema ? "" : FORMA_TEXTO) }] },
             contents: [{ role: "user", parts: [{ text: pedido }] }],
             generationConfig,
           }),
@@ -264,10 +274,139 @@ async function pedirAGemini(clave: string, sistema: string, pedido: string) {
         break;
       }
       const u = datos?.usageMetadata || {};
-      return { ok: true as const, clase, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null, ms: LIMITE_MS - (fin - Date.now()) } };
+      return { ok: true as const, clase, modelo, uso: { entrada: u.promptTokenCount ?? null, salida: u.candidatesTokenCount ?? null } };
     }
   }
   return { ok: false as const, ...ultimo };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 1) REVISIÓN AUTOMÁTICA. Reglas que se pueden comprobar con código. Cada falla dice qué campos debe rehacer Gemini, el
+// error (para la corrección y para el profesor) y la lección que se guarda para los siguientes pedidos.
+// deMateria: la lección solo aplica a esta materia (las de PLC no se le recuerdan en Cálculo).
+type Falla = { codigo: string; campos: string[]; error: string; leccion: string; deMateria?: boolean };
+const sinAcentos = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function camposCon(c: any, rx: RegExp): string[] {
+  return Object.keys(c).filter((k) => rx.test(JSON.stringify(c[k] ?? "")));
+}
+function revisar(c: any, ctx: { duracion: number; notas: string; tema: string; tipo: string; unidad: number; esPLC: boolean }): Falla[] {
+  const f: Falla[] = [];
+  const momentos: any[] = Array.isArray(c.momentos) ? c.momentos : [];
+  const obj = String(c.objetivo || "").trim();
+  if (!/^al terminar,?\s+cada alumno/i.test(sinAcentos(obj)) || obj.split(/\s+/).length > 30) {
+    f.push({ codigo: "objetivo_alumno", campos: ["objetivo"], error: "El objetivo no empieza con «Al terminar, cada alumno…» (o es demasiado largo, o habla del profesor).",
+      leccion: "El objetivo SIEMPRE empieza con «Al terminar, cada alumno…», en una sola oración de máximo 25 palabras, con algo que el ALUMNO hace y se puede observar." });
+  }
+  const suma = momentos.reduce((s, m) => s + (Number(m.minutos) || 0), 0);
+  if (suma !== ctx.duracion) {
+    f.push({ codigo: "minutos_suma", campos: ["momentos"], error: "Los minutos de los momentos suman " + suma + " y la clase dura " + ctx.duracion + ".",
+      leccion: "Los minutos de «momentos» suman EXACTAMENTE la duración pedida." });
+  }
+  const ultimo = momentos[momentos.length - 1] || {};
+  if (momentos.length && !/margen|imprevist|holgura/.test(sinAcentos([ultimo.nombre, ultimo.proposito, ultimo.docente].join(" ")))) {
+    f.push({ codigo: "margen", campos: ["momentos"], error: "El último momento no deja ni dice el margen para imprevistos.",
+      leccion: "El último momento deja margen para imprevistos (unos 5 min en 1 h, 10 en 2 h) y su «proposito» lo dice («incluye margen»)." });
+  }
+  const debiles = momentos.filter((m) => !String(m.revisa || "").trim() ||
+    /(estan|esten|ponen|pongan) atent|atencion|tomaron nota|toman nota|anotaron|escuchan|escucharon|entendieron|participan/.test(sinAcentos(m.revisa)));
+  if (debiles.length) {
+    f.push({ codigo: "revisa_evidencia", campos: ["momentos"], error: "En " + debiles.length + " momento(s) la señal «Antes de seguir» no muestra aprendizaje (falta o dice «atentos», «tomaron nota», «entendieron»…).",
+      leccion: "«revisa» es evidencia observable de que aprendieron o terminaron (lo que se ve en sus hojas, respuestas o pantallas); nunca «están atentos», «tomaron nota» ni «entendieron»." });
+  }
+  const cortos = momentos.filter((m) => (Array.isArray(m.pasos) ? m.pasos.length : 0) < ((Number(m.minutos) || 0) <= 5 ? 2 : 3));
+  if (cortos.length) {
+    f.push({ codigo: "pasos_guion", campos: ["momentos"], error: "Hay " + cortos.length + " momento(s) con menos de 3 pasos en el guion.",
+      leccion: "Cada momento trae de 3 a 7 pasos concretos (en momentos de 5 minutos o menos, al menos 2)." });
+  }
+  const rxPal = /\b(socializ\w*|asimil\w*|coadyuv\w*|relevacion)\b|instrumentos? (de evaluacion|diagnostic)/;
+  const conPal = Object.keys(c).filter((k) => rxPal.test(sinAcentos(JSON.stringify(c[k] ?? ""))));
+  if (conPal.length) {
+    f.push({ codigo: "palabras", campos: conPal, error: "Usa palabras prohibidas o que no existen («socializar», «asimilar», «coadyuvar», «instrumento de evaluación», «relevación»…).",
+      leccion: "Palabras de todos los días: nunca «socializar», «asimilar», «coadyuvar», «instrumento de evaluación» ni palabras que no existen («relevación»: es «relevadores»)." });
+  }
+  const rxCant = /\b(\d{2,3})\s+(copias|alumnos|estudiantes|juegos|ejemplares)\b/i;
+  const conCant = camposCon(c, rxCant).filter((k) => { const m = rxCant.exec(JSON.stringify(c[k])); return m && !ctx.notas.includes(m[1]); });
+  if (conCant.length) {
+    f.push({ codigo: "cantidades", campos: conCant, error: "Inventa cantidades (por ejemplo «30 copias» o «30 alumnos») que el profesor no dio.",
+      leccion: "Nunca inventes cuántos alumnos hay ni cuántas copias imprimir: escribe «una por alumno» o «[define tú: número de alumnos]»." });
+  }
+  const cot: any[] = Array.isArray(c.lista_cotejo) ? c.lista_cotejo : [];
+  const sumaCot = cot.reduce((s, x) => s + (Number(x.puntos) || 0), 0);
+  if (cot.length && sumaCot !== 100) {
+    f.push({ codigo: "cotejo_100", campos: ["lista_cotejo"], error: "La lista de cotejo suma " + sumaCot + " puntos y no 100.", leccion: "La lista de cotejo suma EXACTAMENTE 100 puntos." });
+  }
+  const verLog = (Array.isArray(c.verificar) ? c.verificar : []).filter((x: string) => /imprim|copia|rotul|plumon|llevar|consegu|jefe|stock|existencia|reserv|apartar/.test(sinAcentos(x)));
+  if (verLog.length) {
+    f.push({ codigo: "verificar_tecnico", campos: ["verificar", "tips_docente"], error: "«Verifica antes de la clase» trae pendientes de logística (imprimir, rotular, conseguir…) en lugar de datos técnicos.",
+      leccion: "«verificar» es SOLO para datos técnicos dudosos que se confirman en un manual; la logística va en «tips_docente» o «preparacion»." });
+  }
+  if (ctx.esPLC) {
+    const dicen = momentos.flatMap((m) => (Array.isArray(m.pasos) ? m.pasos : []).map((p: any) => String(p.decir || "") + " " + String(p.hacer || "")));
+    if (dicen.some((t) => /LOGO!?\s*8\b|0BA8/i.test(t))) {
+      f.push({ codigo: "modelo_logo", campos: ["momentos"], error: "En el guion se afirma que el laboratorio tiene LOGO! 8, y el modelo no está confirmado.",
+        leccion: "No afirmes el modelo de los LOGO! del laboratorio (no está confirmado): di «el LOGO! del laboratorio».", deMateria: true });
+    }
+    if (ctx.tipo === "practica") {
+      const sol = (Array.isArray(c.solucion) ? c.solucion : []).map((x: any) => sinAcentos(x.lenguaje)).join(" ");
+      const faltan: string[] = [];
+      if (!(c.tabla_es || []).length) faltan.push("tabla_es");
+      if (!/lad|ladder|escalera|kop/.test(sol) || !/fbd|fup|bloques/.test(sol)) faltan.push("solucion");
+      if (!(c.pase_hardware || []).length) faltan.push("pase_hardware");
+      if (!(c.seguridad || []).length) faltan.push("seguridad");
+      if (faltan.length) {
+        f.push({ codigo: "practica_plc_completa", campos: faltan, error: "A la práctica de PLC le falta: " + faltan.join(", ") + ".",
+          leccion: "Toda práctica de PLC trae tabla de E/S, solución en LAD y en FBD, pruebas del simulador antes del hardware y seguridad.", deMateria: true });
+      }
+    }
+    const textoTodo = sinAcentos(JSON.stringify([momentos, c.explicacion]));
+    if (ctx.unidad === 1 && /diagnost|reglamento|introducc|bienvenida|presentacion|que es un plc/.test(sinAcentos(ctx.tema)) && !/que es un plc|para que sirve (un|el) plc/.test(textoTodo)) {
+      f.push({ codigo: "plc_concepto", campos: ["momentos", "explicacion"], error: "Da por hecho que el grupo sabe qué es un PLC: falta explicarlo (qué es y para qué sirve) antes del diagnóstico y del reglamento.",
+        leccion: "Nunca des por hecho lo que el grupo no ha visto: en la primera clase de PLC se explica qué es un PLC y para qué sirve antes de usarlo.", deMateria: true });
+    }
+  }
+  if (/diagnost|examen|quiz|reglamento|evaluacion/.test(sinAcentos(ctx.tema)) && !(c.material || []).length) {
+    f.push({ codigo: "material_completo", campos: ["material"], error: "La clase aplica una evaluación o un reglamento y no trae el material completo para imprimir.",
+      leccion: "Si la clase aplica una evaluación o un reglamento, «material» lo trae COMPLETO (todos los reactivos con sus respuestas al final, o el reglamento entero)." });
+  }
+  return f;
+}
+
+// 2) y 3) Lo que se le recuerda a Gemini en cada pedido: lecciones y el hilo del curso. Se lee con la sesión del
+// administrador (RLS solo administrador). Si algo falla, la clase se prepara igual sin esa parte.
+async function leerRest(url: string, h: Record<string, string>, ruta: string): Promise<any[]> {
+  try {
+    const r = await fetch(url + "/rest/v1/" + ruta, { headers: h });
+    if (!r.ok) return [];
+    const d = await r.json();
+    return Array.isArray(d) ? d : [];
+  } catch (_e) { return []; }
+}
+function textoLecciones(lecciones: any[], materia: string): { texto: string; n: number } {
+  const k = sinAcentos(materia).replace(/[^a-z0-9]+/g, " ").trim();
+  const vale = lecciones.filter((l) => !l.materia || sinAcentos(l.materia).replace(/[^a-z0-9]+/g, " ").trim() === k).slice(0, 40);
+  if (!vale.length) return { texto: "", n: 0 };
+  let t = "\n\nLECCIONES APRENDIDAS (errores que ya cometiste y correcciones del profesor; cúmplelas SIEMPRE, pesan más que cualquier otra indicación de estilo):";
+  vale.forEach((l) => {
+    const linea = "\n- " + (l.origen === "profesor" ? "[Corrección del profesor] " : "[Error que ya cometiste " + (Number(l.veces) || 1) + (Number(l.veces) === 1 ? " vez] " : " veces] ")) + String(l.texto || "").slice(0, 600);
+    if (t.length + linea.length < 5000) t += linea;
+  });
+  return { texto: t, n: vale.length };
+}
+function textoHilo(clases: any[], unidad: number, tema: string): { texto: string; n: number } {
+  const regla = "\nReglas del hilo: esta clase CONTINÚA el curso. No vuelvas a explicar desde cero lo que ya se vio (si lo vas a usar, recuérdalo en 1 o 2 minutos); no adelantes lo que el plan pone después; si una clase anterior dejó algo pendiente (revisar un diagnóstico, una tarea, una entrega), retómalo al inicio; usa los mismos nombres, reglas y forma de trabajo. Si el tema no es el primero de la unidad según el plan, da por visto lo que el plan pone antes.";
+  if (!clases.length) return { texto: "\n\nEL HILO DEL CURSO: el profesor todavía no ha guardado clases de esta unidad ni de la anterior." + regla, n: 0 };
+  let t = "\n\nEL HILO DEL CURSO (clases que el profesor ya guardó de la unidad anterior y de esta, en el orden en que las preparó; el tema de ahora es «" + tema + "»):";
+  clases.slice(-14).forEach((c, i) => {
+    const temas = (Array.isArray(c.explicacion) ? c.explicacion : []).map((x: any) => x && x.subtitulo).filter(Boolean).slice(0, 6).join("; ");
+    const ms: any[] = Array.isArray(c.momentos) ? c.momentos : [];
+    const cierre = ms.length ? (ms[ms.length - 1].transicion || ms[ms.length - 1].nombre || "") : "";
+    const ent = c.actividad && c.actividad.entregable ? c.actividad.entregable : "";
+    let linea = "\n" + (i + 1) + ". Unidad " + c.unidad + " · " + (c.tipo === "practica" ? "Práctica" : "Teoría") + " · «" + c.titulo + "» (" + c.duracion_min + " min)." +
+      (c.objetivo ? " Logro: " + c.objetivo : "") + (temas ? " Temas: " + temas + "." : "") + (ent ? " Entrega: " + ent + "." : "") + (cierre ? " Cierre: " + cierre : "");
+    linea = linea.slice(0, 520);
+    if (t.length + linea.length < 6000) t += linea;
+  });
+  return { texto: t + regla, n: clases.length };
 }
 
 // Respuesta que sale de inmediato y manda un espacio cada LATIDO_MS mientras Gemini trabaja, para que ningún intermediario
@@ -410,8 +549,65 @@ Deno.serve(async (req: Request) => {
     return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);
   }
 
-  const trabajo = pedirAGemini(clave, sistema, pedido).then((r) =>
-    r.ok ? { ok: true, clase: normalizar(r.clase, tipo, duracion), modelo: r.modelo, uso: r.uso } : { error: "ia", mensaje: r.mensaje, status: r.status });
+  const trabajo = (async () => {
+    const fin = Date.now() + LIMITE_MS;
+    const ctx = { duracion, notas, tema, tipo, unidad, esPLC: contextoDe(materia) === PLC };
+    // Lecciones e hilo (con la sesión del administrador).
+    const h = { apikey: req.headers.get("apikey") || anon, Authorization: req.headers.get("Authorization") ?? "" };
+    const excluir = Number(cuerpo?.clase_id) || 0;
+    const [lecciones, previas] = await Promise.all([
+      leerRest(url, h, "ia_lecciones?activa=eq.true&select=codigo,materia,texto,origen,veces&order=origen.asc,veces.desc,actualizado_en.desc&limit=60"),
+      leerRest(url, h, "clases_ia?select=id,unidad,tipo,titulo,duracion_min,objetivo:contenido->>objetivo,explicacion:contenido->explicacion,actividad:contenido->actividad,momentos:contenido->momentos" +
+        "&materia=eq." + encodeURIComponent(materia) + "&unidad=in.(" + Math.max(1, unidad - 1) + "," + unidad + ")&order=unidad.asc,creado_en.asc&limit=30"),
+    ]);
+    const lec = textoLecciones(lecciones, materia);
+    const hilo = textoHilo(previas.filter((c) => Number(c.id) !== excluir), unidad, tema);
+    const sistemaTodo = sistema + lec.texto + hilo.texto +
+      "\n\nANTES DE RESPONDER: revisa tu clase contra CADA regla de arriba, las lecciones aprendidas y el hilo del curso. Un programa la va a revisar y te la va a regresar si falla algo (objetivo, minutos que suman la duración, margen, pasos del guion, señales para avanzar, palabras, cantidades inventadas, lista de cotejo de 100, «verificar», material completo, conceptos dados por sabidos). Si una indicación del profesor choca con una regla, gana la del profesor.";
+
+    const r = await pedirAGemini(clave, sistemaTodo, pedido, true, fin);
+    if (!r.ok) return { error: "ia", mensaje: r.mensaje, status: r.status };
+    let clase = normalizar(r.clase, tipo, duracion);
+    let modelo = r.modelo;
+    // Al generar, la duración es la que pidió el profesor; al ajustar puede haberla cambiado él («hazla de 1 h»).
+    if (accion === "generar") clase.duracion_min = duracion;
+    ctx.duracion = clase.duracion_min;
+    const fallas = revisar(clase, ctx);
+    let pendientes = fallas;
+    // Segunda vuelta: Gemini corrige SOLO los campos con error (si queda tiempo antes del límite).
+    if (fallas.length && fin - Date.now() > 45000) {
+      const campos = Array.from(new Set(fallas.flatMap((x) => x.campos)));
+      const pedidoCorr = "Revisé tu clase y NO cumple estas reglas:\n" + fallas.map((x) => "- " + x.error).join("\n") +
+        (accion === "ajustar" ? "\n\nConserva el cambio que pidió el profesor: «" + String(cuerpo?.instruccion || "").trim().slice(0, 1000) + "»." : "") +
+        "\n\nCorrige SOLO eso, cumpliendo todas las reglas. Responde SOLO con un objeto JSON que tenga exactamente estas claves, completas y ya corregidas, con la misma forma que en la clase: " +
+        campos.join(", ") + ". No incluyas otras claves.\n\nLa clase (JSON):\n" + JSON.stringify(clase).slice(0, 150000);
+      const r2 = await pedirAGemini(clave, sistemaTodo, pedidoCorr, false, fin);
+      if (r2.ok && r2.clase && typeof r2.clase === "object") {
+        const arreglada: any = { ...clase };
+        campos.forEach((k) => { if (r2.clase[k] !== undefined) arreglada[k] = r2.clase[k]; });
+        const nueva = normalizar(arreglada, tipo, duracion);
+        nueva.duracion_min = clase.duracion_min;
+        const despues = revisar(nueva, ctx);
+        // Solo se queda con la corrección si no empeoró.
+        if (despues.length <= fallas.length) { clase = nueva; pendientes = despues; modelo = r2.modelo || modelo; }
+      }
+    }
+    // Aprender: cada error de la primera vuelta queda registrado como lección para los siguientes pedidos.
+    if (fallas.length) {
+      await Promise.allSettled(fallas.map((x) => fetch(url + "/rest/v1/rpc/ia_leccion_registrar", {
+        method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify({ p_codigo: x.codigo, p_texto: x.leccion, p_materia: x.deMateria ? materia : null }),
+      })));
+    }
+    const pendCod = new Set(pendientes.map((x) => x.codigo));
+    return {
+      ok: true, clase, modelo, uso: r.uso,
+      revision: {
+        corregidas: fallas.filter((x) => !pendCod.has(x.codigo)).map((x) => x.error),
+        pendientes: pendientes.map((x) => x.error),
+        lecciones: lec.n, hilo: hilo.n,
+      },
+    };
+  })().catch(() => ({ error: "ia", mensaje: "No se pudo preparar la clase. Vuelve a intentar.", status: 502 }));
   if (cuerpo?.latido === true) return conLatido(trabajo);
   const r = await trabajo as any;
   return r.ok ? json(r) : json({ error: r.error, mensaje: r.mensaje }, 502);

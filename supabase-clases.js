@@ -100,6 +100,7 @@
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
     pub: null, publicadaEn: null, publicadaGrupos: [], alumnoGuardado: null,
+    revision: null, recordar: 'no', lecciones: null, errorLecciones: '', nuevaLeccion: '', nuevaAlcance: 'materia', verLecciones: false,
     lista: null, cargandoLista: false, errorLista: '',
     ia: { estado: '?', origen: null, verCampo: false, guardando: false, error: '', sinRpc: false },
     iniciado: false
@@ -173,7 +174,7 @@
       localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
         materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, duracion: est.duracion, notas: est.notas,
         clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes,
-        publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado
+        publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado, revision: est.revision
       }));
     } catch (e) { /* sin espacio: no es grave */ }
   }
@@ -188,6 +189,7 @@
       if (b.clase && typeof b.clase === 'object') {
         est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : [];
         est.publicadaEn = b.publicadaEn || null; est.publicadaGrupos = Array.isArray(b.publicadaGrupos) ? b.publicadaGrupos : []; est.alumnoGuardado = b.alumnoGuardado || null;
+        est.revision = b.revision && typeof b.revision === 'object' ? b.revision : null;
       }
     } catch (e) { /* borrador dañado: se ignora */ }
   }
@@ -223,7 +225,9 @@
         est.clase = r.clase; est.meta = meta; est.id = null; est.guardada = false; est.modelo = r.modelo || ''; est.ajustes = [];
         est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
         est.verAjuste = false; est.ajuste = '';
+        est.revision = r.revision || null;
         guardarBorrador();
+        if (r.revision && (r.revision.corregidas || []).concat(r.revision.pendientes || []).length) cargarLecciones();
       }, function (e) { manejarError(e); }).then(function () {
         est.generando = false; pararReloj(); pintar();
         var res = document.getElementById('clsResultado');
@@ -233,17 +237,55 @@
     if (est.clase && !est.guardada) confirmar('La clase que tienes en pantalla no está guardada. ¿Preparar otra de todos modos?', siga);
     else siga();
   }
-  function ajustar(instruccion) {
+  // opciones.recordar: 'no' | 'materia' | 'todas'. Con 'materia' o 'todas' la corrección se guarda como regla
+  // (ia_lecciones) y Gemini la recibe en todas las clases que prepare después.
+  function ajustar(instruccion, opciones) {
     instruccion = String(instruccion || '').trim();
     if (!instruccion || !est.clase || est.generando) return;
+    var recordar = opciones && opciones.recordar ? opciones.recordar : 'no';
     var meta = Object.assign({}, est.meta || {});
     est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
-    funcion(Object.assign({ accion: 'ajustar', clase: est.clase, instruccion: instruccion }, meta)).then(function (r) {
+    funcion(Object.assign({ accion: 'ajustar', clase: est.clase, instruccion: instruccion, clase_id: est.id || null }, meta)).then(function (r) {
       est.clase = r.clase; est.modelo = r.modelo || est.modelo; est.guardada = false; est.ajustes = (est.ajustes || []).concat([instruccion]).slice(-20);
-      est.verAjuste = false; est.ajuste = '';
+      est.verAjuste = false; est.ajuste = ''; est.recordar = 'no';
+      est.revision = r.revision || null;
       guardarBorrador();
+      if (recordar !== 'no') {
+        return agregarLeccion(instruccion, recordar === 'materia' ? (meta.materia || est.materia) : null, true).then(function (ok) {
+          aviso(ok ? 'Listo: cambio aplicado. Gemini lo recordará en tus próximas clases.' : 'Cambio aplicado, pero no se pudo guardar como regla.');
+        });
+      }
       aviso('Listo: cambio aplicado. Guárdala si te gusta.');
     }, function (e) { manejarError(e); }).then(function () { est.generando = false; pararReloj(); pintar(); });
+  }
+
+  // ------------------------------------------------------------------- lo que Gemini ya aprendió (29/dic/2026)
+  // Tabla ia_lecciones: errores que la revisión automática le encontró a Gemini (origen «revision») y reglas que el
+  // profesor le puso (origen «profesor»). La función ia-clases se las manda a Gemini en cada pedido.
+  function cargarLecciones() {
+    if (!haySesion()) return Promise.resolve();
+    return rest('ia_lecciones?select=id,codigo,materia,texto,origen,veces,actualizado_en&activa=eq.true&order=origen.asc,veces.desc,actualizado_en.desc')
+      .then(function (filas) { est.lecciones = Array.isArray(filas) ? filas : []; est.errorLecciones = ''; },
+        function (e) { est.lecciones = null; est.errorLecciones = (e && e.message) || 'No se pudo leer.'; })
+      .then(function () { pintar(); });
+  }
+  function agregarLeccion(texto, materia, callado) {
+    texto = String(texto || '').trim();
+    if (texto.length < 3) { aviso('Escribe la regla que Gemini debe recordar.'); return Promise.resolve(false); }
+    return rest('ia_lecciones', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: { texto: texto.slice(0, 600), materia: materia || null, origen: 'profesor' } })
+      .then(function () { if (!callado) aviso('Listo: Gemini lo recordará en tus próximas clases.'); return cargarLecciones().then(function () { return true; }); },
+        function (e) { if (!callado) aviso('No se pudo guardar la regla: ' + ((e && e.message) || 'error')); return false; });
+  }
+  function quitarLeccion(id) {
+    var l = (est.lecciones || []).find(function (x) { return String(x.id) === String(id); });
+    if (!l) return;
+    var corto = String(l.texto).slice(0, 90) + (String(l.texto).length > 90 ? '…' : '');
+    confirmar('¿Que Gemini deje de tomar en cuenta «' + corto + '»?', function () {
+      // Las de la revisión solo se apagan (si vuelve a cometer el error, se encienden solas); las tuyas se borran.
+      var op = l.origen === 'revision' ? { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { activa: false } } : { method: 'DELETE' };
+      rest('ia_lecciones?id=eq.' + encodeURIComponent(l.id), op).then(function () { aviso('Listo.'); return cargarLecciones(); },
+        function (e) { aviso((e && e.message) || 'No se pudo quitar.'); });
+    });
   }
   function manejarError(e) {
     if (e && e.sinSesion) { est.error = e.message; return; }
@@ -371,7 +413,7 @@
         if (!f) { aviso('Esa clase ya no existe.'); return cargarLista(); }
         est.clase = f.contenido; est.id = f.id; est.guardada = true; est.modelo = f.modelo || ''; est.ajustes = Array.isArray(f.ajustes) ? f.ajustes : [];
         est.meta = { materia: f.materia, unidad: f.unidad, unidad_titulo: (unidadDe(f.materia, f.unidad) || {}).titulo || '', tipo: f.tipo, tema: f.tema || f.titulo, duracion_min: f.duracion_min, notas: '' };
-        est.verAjuste = false; est.error = '';
+        est.verAjuste = false; est.error = ''; est.revision = null;
         est.pub = null; est.publicadaEn = f.alumno_publicada_en || null; est.publicadaGrupos = Array.isArray(f.alumno_grupos) ? f.alumno_grupos : []; est.alumnoGuardado = f.alumno || null;
         guardarBorrador(); pintar();
         var res = document.getElementById('clsResultado');
@@ -390,7 +432,7 @@
     var titulo = (est.clase && est.clase.titulo) || 'esta clase';
     confirmar('¿Eliminar «' + titulo + '» de tus clases? No se puede deshacer.', function () {
       rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'DELETE' }).then(function () {
-        est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = [];
+        est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.revision = null;
         est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
         guardarBorrador(); aviso('Clase eliminada.');
         return cargarLista();
@@ -398,7 +440,7 @@
     }, { seguro: true });
   }
   function nueva() {
-    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
+    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; est.revision = null; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
     if (est.clase && !est.guardada) confirmar('La clase en pantalla no está guardada. ¿Empezar otra?', siga);
     else siga();
   }
@@ -595,6 +637,51 @@
     return h + '</div>';
   }
 
+  // Resultado de la revisión automática del servidor (reglas estrictas + segunda vuelta de Gemini).
+  function htmlRevision(r) {
+    var corr = r.corregidas || [], pend = r.pendientes || [], h = '';
+    if (pend.length) {
+      h += '<div class="cls-rev cls-rev-pend"><b>Revisión automática: esto no quedó bien</b><ul>' + pend.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') +
+        '</ul><p>Pídeselo en «Ajustar» o vuelve a generarla. Ya quedó anotado para que Gemini no lo repita.</p></div>';
+    }
+    if (corr.length) {
+      h += '<details class="cls-rev cls-rev-ok"><summary>' + ICONO.palomita + '<span>Revisión automática: Gemini corrigió ' + corr.length + (corr.length === 1 ? ' error' : ' errores') + ' antes de entregártela</span></summary><ul>' +
+        corr.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>';
+    } else if (!pend.length) {
+      h += '<p class="cls-rev-limpia">' + ICONO.palomita + '<span>Pasó la revisión automática sin errores.</span></p>';
+    }
+    var datos = [];
+    if (r.lecciones) datos.push('tomó en cuenta ' + r.lecciones + (r.lecciones === 1 ? ' lección' : ' lecciones'));
+    if (r.hilo) datos.push('siguió el hilo de ' + r.hilo + (r.hilo === 1 ? ' clase que ya guardaste' : ' clases que ya guardaste'));
+    if (datos.length) h += '<p class="cls-nota cls-rev-datos">Gemini ' + datos.join(' y ') + '.</p>';
+    return h;
+  }
+  function htmlLecciones() {
+    var n = est.lecciones ? est.lecciones.length : 0;
+    var h = '<div class="card cls-lec"><h2>Lo que Gemini ya aprendió' + (n ? ' <span class="cls-cuenta">' + n + '</span>' : '') + '</h2>';
+    if (est.errorLecciones) return h + '<p class="cls-nota">La memoria de Gemini todavía no está lista en Supabase.</p></div>';
+    if (!est.lecciones) return h + '<p class="cls-nota">Cargando…</p></div>';
+    h += '<p class="cls-nota cls-lec-intro">Se lo recuerda en cada clase que prepara: los errores que la revisión le encontró y las reglas que tú le pongas.</p>';
+    var visibles = est.verLecciones ? est.lecciones : est.lecciones.slice(0, 5);
+    if (n) {
+      h += '<ul class="cls-lec-lista">' + visibles.map(function (l) {
+        var et = l.origen === 'profesor' ? '<span class="cls-lec-tag t-prof">Tu regla</span>'
+          : '<span class="cls-lec-tag t-rev">Error que cometió' + (Number(l.veces) > 1 ? ' ' + l.veces + ' veces' : '') + '</span>';
+        var mat = '<span class="cls-lec-mat">' + (l.materia ? esc(bonito(l.materia)) : 'Todas las materias') + '</span>';
+        return '<li>' + et + '<p>' + esc(l.texto) + '</p><div class="cls-lec-pie">' + mat + '<button type="button" class="link-sutil cls-link cls-lec-quitar" data-quitar-leccion="' + esc(l.id) + '">Quitar</button></div></li>';
+      }).join('') + '</ul>';
+      if (n > 5 && !est.verLecciones) h += '<button type="button" class="cls-sug-mas" data-acc="verLecciones">Ver las ' + n + '</button>';
+    } else {
+      h += '<p class="cls-vacio">Todavía no hay lecciones. Cuando la revisión le encuentre un error, aparece aquí.</p>';
+    }
+    h += '<div class="field cls-lec-nueva"><label for="clsLeccion">Agregar una regla</label><textarea id="clsLeccion" rows="2" maxlength="600" placeholder="Ej. Usa ejemplos de plantas reales de Puebla.">' + esc(est.nuevaLeccion) + '</textarea>' +
+      '<div class="cls-lec-fila"><select id="clsLeccionAlcance" aria-label="Para qué materias">' +
+      '<option value="materia"' + (est.nuevaAlcance === 'materia' ? ' selected' : '') + '>Solo ' + esc(bonito(est.materia) || 'esta materia') + '</option>' +
+      '<option value="todas"' + (est.nuevaAlcance === 'todas' ? ' selected' : '') + '>Todas mis materias</option></select>' +
+      '<button type="button" class="btn secondary" data-acc="agregarLeccion">Agregar</button></div></div>';
+    return h + '</div>';
+  }
+
   // Vista previa de lo que verá el alumno (la app del alumno la dibuja con su propio diseño).
   function htmlVistaAlumno(v) {
     var h = '<div class="cls-alu"><p class="cls-alu-uni">Unidad ' + esc(v.unidad) + ' · ' + (v.tipo === 'practica' ? 'Práctica' : 'Teoría') + '</p><h4>' + esc(v.titulo) + '</h4>';
@@ -691,9 +778,13 @@
         '<div class="cls-sug">' + ['Hazla más corta', 'Agrega más ejemplos', 'Hazla más sencilla', 'Más práctica, menos explicación', 'Agrega 5 preguntas de examen con respuesta'].map(function (t) {
           return '<button type="button" class="cls-sug-b" data-ajuste-rapido="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>' +
         '<textarea id="clsAjuste" rows="2" maxlength="1000" placeholder="Escribe el cambio con tus palabras">' + esc(est.ajuste) + '</textarea>' +
+        '<div class="field cls-recordar"><label for="clsRecordar">¿Que Gemini lo recuerde?</label><select id="clsRecordar">' +
+        [['no', 'No, solo en esta clase'], ['materia', 'Sí, en todas las clases de esta materia'], ['todas', 'Sí, en todas mis materias']].map(function (o) {
+          return '<option value="' + o[0] + '"' + (est.recordar === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         '<div class="row"><button class="btn" data-acc="aplicarAjuste">Aplicar cambio</button><button class="btn secondary" data-acc="cerrarAjuste">Cancelar</button></div></div>';
     }
     if (est.error) h += '<p class="cls-error">' + esc(est.error) + '</p>';
+    if (est.revision && !est.generando) h += htmlRevision(est.revision);
 
     if (c.verificar && c.verificar.length) h += seccion('Verifica antes de la clase', ul(c.verificar), 'cls-verificar', ICONO.alerta);
     // Antes de la clase: lo que se prepara y lo que se lleva.
@@ -754,7 +845,7 @@
     var a = document.activeElement, idFoco = a && raiz.contains(a) ? a.id : '', sel = null;
     if (idFoco && typeof a.selectionStart === 'number') { try { sel = [a.selectionStart, a.selectionEnd]; } catch (e) { sel = null; } }
     if (!haySesion()) { raiz.innerHTML = htmlSesion(); return; }
-    raiz.innerHTML = '<div class="cls-grid"><div class="cls-izq">' + htmlFormulario() + htmlMias() + '</div><div class="cls-der" id="clsResultado">' + htmlClase() + '</div></div>';
+    raiz.innerHTML = '<div class="cls-grid"><div class="cls-izq">' + htmlFormulario() + htmlMias() + htmlLecciones() + '</div><div class="cls-der" id="clsResultado">' + htmlClase() + '</div></div>';
     if (idFoco) {
       var el = document.getElementById(idFoco);
       if (el) { el.focus(); if (sel && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* nada */ } } }
@@ -773,6 +864,7 @@
       return;
     }
     if (b.hasAttribute('data-abrir')) { abrir(b.getAttribute('data-abrir')); return; }
+    if (b.hasAttribute('data-quitar-leccion')) { quitarLeccion(b.getAttribute('data-quitar-leccion')); return; }
     if (b.hasAttribute('data-ajuste-rapido')) { ajustar(b.getAttribute('data-ajuste-rapido')); return; }
     if (b.hasAttribute('data-copiar-mat')) {
       var mat = est.clase && est.clase.material && est.clase.material[Number(b.getAttribute('data-copiar-mat'))];
@@ -787,7 +879,13 @@
     else if (acc === 'guardar') guardar();
     else if (acc === 'verAjuste') { est.verAjuste = true; pintar(); var t = document.getElementById('clsAjuste'); if (t) t.focus(); }
     else if (acc === 'cerrarAjuste') { est.verAjuste = false; pintar(); }
-    else if (acc === 'aplicarAjuste') { var ta = document.getElementById('clsAjuste'); ajustar(ta ? ta.value : est.ajuste); }
+    else if (acc === 'aplicarAjuste') { var ta = document.getElementById('clsAjuste'), sr = document.getElementById('clsRecordar'); ajustar(ta ? ta.value : est.ajuste, { recordar: sr ? sr.value : est.recordar }); }
+    else if (acc === 'agregarLeccion') {
+      var tl = document.getElementById('clsLeccion'), al = document.getElementById('clsLeccionAlcance');
+      if (al) est.nuevaAlcance = al.value;
+      agregarLeccion(tl ? tl.value : est.nuevaLeccion, est.nuevaAlcance === 'todas' ? null : est.materia).then(function (ok) { if (ok) { est.nuevaLeccion = ''; pintar(); } });
+    }
+    else if (acc === 'verLecciones') { est.verLecciones = true; pintar(); }
     else if (acc === 'copiar') { if (est.clase) copiar(textoPlano(est.clase, est.meta), 'Clase copiada. Pégala en Word, Docs o donde la necesites.'); }
     else if (acc === 'nueva') nueva();
     else if (acc === 'eliminar') eliminar();
@@ -808,6 +906,7 @@
     else if (t.id === 'clsNotas') { est.notas = t.value; guardarBorrador(); }
     else if (t.id === 'clsAjuste') est.ajuste = t.value;
     else if (t.id === 'clsPubMsg' && est.pub) est.pub.mensaje = t.value;
+    else if (t.id === 'clsLeccion') est.nuevaLeccion = t.value;
   }
   function alCambiar(ev) {
     var t = ev.target;
@@ -817,6 +916,8 @@
     else if (est.pub && t.hasAttribute('data-pub-mat')) { est.pub.mat[Number(t.getAttribute('data-pub-mat'))] = t.checked; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-inc')) { est.pub[t.getAttribute('data-pub-inc')] = t.checked; pintar(); }
     else if (est.pub && t.id === 'clsPubMsg') { est.pub.mensaje = t.value; pintar(); }
+    else if (t.id === 'clsRecordar') est.recordar = t.value;
+    else if (t.id === 'clsLeccionAlcance') est.nuevaAlcance = t.value;
   }
   function alTecla(ev) {
     if (ev.key !== 'Enter') return;
@@ -846,8 +947,13 @@
       est.iniciado = true;
       revisarIA();
       cargarLista();
-    } else if (est.generando) empezarReloj();
+      cargarLecciones();
+    } else {
+      if (est.generando) empezarReloj();
+      // Las lecciones cambian solas (la revisión del servidor agrega errores): se vuelven a leer al volver a la pestaña.
+      if (haySesion()) cargarLecciones();
+    }
   }
 
-  window.FullStatusClases = { montar: montar, _estado: est, _textoPlano: textoPlano, _quitarRespuestas: quitarRespuestas, _versionAlumno: versionAlumno };
+  window.FullStatusClases = { montar: montar, _estado: est, _ajustar: ajustar, _textoPlano: textoPlano, _quitarRespuestas: quitarRespuestas, _versionAlumno: versionAlumno };
 })();
