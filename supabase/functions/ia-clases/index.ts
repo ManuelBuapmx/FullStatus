@@ -54,8 +54,8 @@ const ESQUEMA = {
     objetivo: S("Objetivo en una línea: qué podrá hacer el alumno al terminar"),
     duracion_min: { type: "INTEGER" },
     resumen: S("De qué trata la clase, en 1 o 2 líneas"),
-    materiales: LISTA("Lo que hay que llevar o tener listo"),
     preparacion: LISTA("Antes de la clase (el día anterior y 10 minutos antes): qué imprimir y cuántas copias, qué abrir o probar, qué dejar listo"),
+    materiales: LISTA("Lo que hay que llevar o tener listo"),
     momentos: {
       type: "ARRAY", description: "El guion de la clase para el profesor, en orden. Los minutos suman la duración.",
       items: { type: "OBJECT", properties: {
