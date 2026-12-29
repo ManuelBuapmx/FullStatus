@@ -3584,6 +3584,16 @@
     });
     return lista;
   };
+  // PRISMAL MESH (29/dic/2026): grupos de una materia (mismo programa o mismo nombre), con el nombre que se manda a la nube,
+  // para publicar la versión de una clase a los alumnos (supabase-clases.js).
+  window.FullStatusGruposDeMateria = function(materia){
+    var prog = programaDeMateria(materia), k = claveTexto(materia || "");
+    return state.grupos.filter(function(g){
+      var pg = programaDeMateria(g.materia);
+      return (prog && pg === prog) || (k && claveTexto(g.materia || "") === k);
+    }).map(function(g){ return {nombre: String(g.grupoBase || g.nombre || "").trim(), materia: g.materia || ""}; })
+      .filter(function(g){ return g.nombre; });
+  };
   window.FullStatusUI = {
     confirmar: function(mensaje, si, no, opciones){ confirmar(mensaje, si, no, opciones); },
     aviso: function(mensaje, ms){ showToast(mensaje, ms || 3200); }
@@ -5245,6 +5255,7 @@
     h += '<li>Todo eso se guarda en el <b>historial</b> de Supabase con el nombre del ciclo y se vacía para el ciclo nuevo.</li>';
     // 25/dic/2026: los exámenes del ciclo se ARCHIVAN (salen de «Mis exámenes» y quedan en el chip «Archivados»).
     h += '<li><b>Exámenes:</b> los ' + num(k.examenes) + ' (con ' + num(k.preguntas) + ' preguntas) se archivan: salen de «Mis exámenes» y quedan en «Archivados», de donde puedes restaurarlos.</li>';
+    h += '<li><b>Clases para alumnos:</b> las que publicaste dejan de verse en la app del alumno; tu biblioteca de «Clases» se queda completa.</li>';
     h += '<li><b>Alumnos:</b> los ' + num(k.alumnos_activos) + ' activos quedan inactivos hasta que aparezcan en un grupo del ciclo nuevo; conservan matrícula y contraseña.</li>';
     if(k.respaldos_viejos) h += '<li><b>Respaldos viejos:</b> ' + num(k.respaldos_viejos) + ' tabla(s) pasan al historial y se borran.</li>';
     h += '<li><b>En este equipo:</b> ' + (grupos.length ? 'se quitan ' + grupos.length + ' grupo(s) (' + esc(grupos.map(function(g){ return g.hoja; }).join(", ")) + ') con sus asistencias y calificaciones, después de guardar una copia' : 'no hay grupos que quitar') + '. El Excel de Drive no se toca.</li>';

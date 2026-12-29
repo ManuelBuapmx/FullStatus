@@ -99,6 +99,7 @@
     generando: false, inicio: 0, error: '',
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
+    pub: null, publicadaEn: null, publicadaGrupos: [], alumnoGuardado: null,
     lista: null, cargandoLista: false, errorLista: '',
     ia: { estado: '?', origen: null, verCampo: false, guardando: false, error: '', sinRpc: false },
     iniciado: false
@@ -171,7 +172,8 @@
     try {
       localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
         materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, duracion: est.duracion, notas: est.notas,
-        clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes
+        clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes,
+        publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado
       }));
     } catch (e) { /* sin espacio: no es grave */ }
   }
@@ -183,7 +185,10 @@
       if (b.tipo === 'practica' || b.tipo === 'teoria') est.tipo = b.tipo;
       if (Number(b.unidad) > 0) est.unidad = Number(b.unidad);
       if (Number(b.duracion) > 0) est.duracion = Number(b.duracion);
-      if (b.clase && typeof b.clase === 'object') { est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : []; }
+      if (b.clase && typeof b.clase === 'object') {
+        est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : [];
+        est.publicadaEn = b.publicadaEn || null; est.publicadaGrupos = Array.isArray(b.publicadaGrupos) ? b.publicadaGrupos : []; est.alumnoGuardado = b.alumnoGuardado || null;
+      }
     } catch (e) { /* borrador dañado: se ignora */ }
   }
 
@@ -201,7 +206,7 @@
   function cargarLista() {
     if (!haySesion()) return Promise.resolve();
     est.cargandoLista = true; est.errorLista = ''; pintar();
-    return rest('clases_ia?select=id,materia,unidad,tipo,titulo,tema,duracion_min,modelo,creado_en,actualizado_en&order=materia.asc,unidad.asc,creado_en.asc')
+    return rest('clases_ia?select=id,materia,unidad,tipo,titulo,tema,duracion_min,modelo,creado_en,actualizado_en,alumno_publicada_en&order=materia.asc,unidad.asc,creado_en.asc')
       .then(function (filas) { est.lista = Array.isArray(filas) ? filas : []; }, function (e) { est.errorLista = (e && e.message) || 'No se pudieron leer tus clases.'; })
       .then(function () { est.cargandoLista = false; pintar(); });
   }
@@ -216,6 +221,7 @@
       est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
       funcion(Object.assign({ accion: 'generar' }, meta)).then(function (r) {
         est.clase = r.clase; est.meta = meta; est.id = null; est.guardada = false; est.modelo = r.modelo || ''; est.ajustes = [];
+        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
         est.verAjuste = false; est.ajuste = '';
         guardarBorrador();
       }, function (e) { manejarError(e); }).then(function () {
@@ -247,7 +253,7 @@
     if (/no es válida/.test(est.error)) { est.ia.estado = 'no'; est.ia.verCampo = true; }
   }
   function guardar() {
-    if (!est.clase || est.guardando) return;
+    if (!est.clase || est.guardando) return Promise.resolve(false);
     var m = est.meta || {};
     var fila = {
       materia: m.materia || est.materia, unidad: Number(m.unidad) || est.unidad, tipo: est.clase.tipo === 'practica' ? 'practica' : 'teoria',
@@ -256,17 +262,107 @@
       contenido: est.clase, ajustes: est.ajustes || [], modelo: est.modelo || null
     };
     est.guardando = true; pintar();
+    var listo = false;
     var p = est.id
       ? rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: fila })
       : rest('clases_ia', { method: 'POST', headers: { Prefer: 'return=representation' }, body: fila });
-    p.then(function (filas) {
+    return p.then(function (filas) {
       var f = Array.isArray(filas) ? filas[0] : filas;
       if (f && f.id) est.id = f.id;
-      est.guardada = true; guardarBorrador();
+      est.guardada = true; listo = true; guardarBorrador();
       aviso('Clase guardada en «Mis clases».');
       return cargarLista();
     }, function (e) { aviso((e && e.message) || 'No se pudo guardar la clase.'); })
-      .then(function () { est.guardando = false; pintar(); });
+      .then(function () { est.guardando = false; pintar(); return listo; });
+  }
+
+  // ------------------------------------------------------------------------------------- versión para el alumno
+  // PRISMAL MESH (29/dic/2026): el profesor publica una versión de la clase para sus alumnos. Se arma aquí SOLO con lo
+  // que le sirve al alumno (de qué trata, qué va a lograr, actividad y entrega, hojas de trabajo sin respuestas, lista de
+  // cotejo, preguntas para repasar y un mensaje opcional). El guion, la explicación, las soluciones, «Para ti» y
+  // «Verifica» nunca se mandan. Se guarda en clases_ia.alumno y la app del alumno la lee con mis_clases().
+  var RX_EVALUACION = /examen|evaluaci|diagn|quiz|respuest|clave|soluci/i;
+  function claveNombre(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  // Quita las respuestas de una hoja: desde un renglón «Respuestas», «Clave de respuestas» o «Solución» hasta el final, y
+  // las respuestas entre paréntesis («(Respuesta: b)»).
+  function quitarRespuestas(texto) {
+    var t = String(texto || ''), lineas = t.split('\n'), cortado = false;
+    var i = lineas.findIndex(function (l) {
+      return /^\s*[#*_>\-\s]*(clave de respuestas|clave|respuestas?( esperadas| correctas)?|soluci[oó]n(es)?)\s*[:.*_]*\s*$/i.test(l) || /^\s*[#*_\s]*(clave de )?respuestas?\s*:/i.test(l);
+    });
+    if (i >= 0) { lineas = lineas.slice(0, i); cortado = true; }
+    var limpio = lineas.join('\n').replace(/\s*[(\[]\s*(respuesta( correcta)?|resp\.|correcta)\s*:?[^)\]\n]*[)\]]/gi, function () { cortado = true; return ''; });
+    return { texto: limpio.trim(), cortado: cortado };
+  }
+  function gruposMateria() {
+    var m = (est.meta && est.meta.materia) || est.materia;
+    try { return typeof window.FullStatusGruposDeMateria === 'function' ? (window.FullStatusGruposDeMateria(m) || []) : []; } catch (e) { return []; }
+  }
+  function abrirPublicar() {
+    var c = est.clase || {}, g = est.alumnoGuardado, mats = c.material || [];
+    var p = { grupos: {}, actividad: true, cotejo: true, repaso: true, mat: {}, mensaje: '', publicando: false };
+    if (g) {
+      p.mensaje = g.mensaje || ''; p.actividad = !!g.actividad; p.cotejo = !!(g.cotejo && g.cotejo.length); p.repaso = !!(g.repaso && g.repaso.length);
+      var titulos = (g.hojas || []).map(function (x) { return x.titulo; });
+      mats.forEach(function (x, i) { p.mat[i] = titulos.indexOf(x.titulo || 'Hoja') >= 0; });
+      (est.publicadaGrupos || []).forEach(function (n) { p.grupos[n] = true; });
+    } else {
+      mats.forEach(function (x, i) { p.mat[i] = !RX_EVALUACION.test(x.titulo || ''); });
+    }
+    if (!(est.publicadaGrupos || []).length) gruposMateria().forEach(function (x) { p.grupos[x.nombre] = true; });
+    est.pub = p; pintar();
+    var panel = document.getElementById('clsPub');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function versionAlumno() {
+    var c = est.clase || {}, m = est.meta || {}, p = est.pub || {};
+    var hojas = (c.material || []).map(function (x, i) {
+      if (!p.mat || !p.mat[i]) return null;
+      var q = quitarRespuestas(x.contenido);
+      return q.texto ? { titulo: x.titulo || 'Hoja', contenido: q.texto } : null;
+    }).filter(Boolean);
+    var act = c.actividad && (c.actividad.instrucciones || c.actividad.entregable) ? c.actividad : null;
+    return {
+      v: 1, titulo: c.titulo || '', tipo: c.tipo === 'practica' ? 'practica' : 'teoria', unidad: Number(m.unidad) || 1, duracion_min: Number(c.duracion_min) || null,
+      resumen: c.resumen || '', lograras: c.objetivo || '', mensaje: String(p.mensaje || '').trim(),
+      actividad: p.actividad && act ? { instrucciones: act.instrucciones || '', entregable: act.entregable || '' } : null,
+      hojas: hojas,
+      cotejo: p.cotejo ? (c.lista_cotejo || []).map(function (x) { return { criterio: x.criterio, puntos: Number(x.puntos) || 0 }; }) : [],
+      repaso: p.repaso ? (c.preguntas_cierre || []).slice(0, 12) : []
+    };
+  }
+  function publicar() {
+    if (!est.clase || !est.pub || est.pub.publicando) return;
+    var siga = function () {
+      var todos = gruposMateria(), elegidos = todos.filter(function (g) { return est.pub.grupos[g.nombre]; }).map(function (g) { return g.nombre; });
+      if (todos.length && !elegidos.length) { aviso('Elige al menos un grupo.'); return; }
+      // Todos los grupos = sin filtro (también los que agregues después).
+      var grupos = elegidos.length === todos.length ? [] : elegidos;
+      var m = (est.meta && est.meta.materia) || est.materia;
+      var materias = [claveNombre(m)].concat(todos.map(function (g) { return claveNombre(g.materia); })).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+      var cuerpo = { alumno: versionAlumno(), alumno_grupos: grupos, alumno_materias: materias, alumno_publicada_en: new Date().toISOString() };
+      var antes = !!est.publicadaEn;
+      est.pub.publicando = true; pintar();
+      rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: cuerpo }).then(function (filas) {
+        var f = Array.isArray(filas) ? filas[0] : null;
+        if (!f) throw new Error('No se encontró la clase para publicarla.');
+        est.publicadaEn = f.alumno_publicada_en || cuerpo.alumno_publicada_en; est.publicadaGrupos = grupos; est.alumnoGuardado = cuerpo.alumno;
+        est.pub = null; guardarBorrador();
+        aviso((antes ? 'Publicación actualizada' : 'Publicada') + (grupos.length ? ' para ' + grupos.join(', ') : ' para tus alumnos de la materia') + '.');
+        return cargarLista();
+      }).catch(function (e) { aviso((e && e.message) || 'No se pudo publicar.'); if (est.pub) est.pub.publicando = false; }).then(pintar);
+    };
+    if (!est.id || !est.guardada) guardar().then(function (ok) { if (ok) siga(); });
+    else siga();
+  }
+  function despublicar() {
+    if (!est.id || !est.publicadaEn) return;
+    confirmar('¿Dejar de mostrar «' + ((est.clase && est.clase.titulo) || 'esta clase') + '» a tus alumnos? La clase sigue en tu biblioteca.', function () {
+      rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: { alumno_publicada_en: null } }).then(function () {
+        est.publicadaEn = null; est.pub = null; guardarBorrador(); aviso('Ya no la ven tus alumnos.');
+        return cargarLista();
+      }, function (e) { aviso((e && e.message) || 'No se pudo quitar la publicación.'); }).then(pintar);
+    });
   }
   function abrir(id) {
     var siga = function () {
@@ -276,6 +372,7 @@
         est.clase = f.contenido; est.id = f.id; est.guardada = true; est.modelo = f.modelo || ''; est.ajustes = Array.isArray(f.ajustes) ? f.ajustes : [];
         est.meta = { materia: f.materia, unidad: f.unidad, unidad_titulo: (unidadDe(f.materia, f.unidad) || {}).titulo || '', tipo: f.tipo, tema: f.tema || f.titulo, duracion_min: f.duracion_min, notas: '' };
         est.verAjuste = false; est.error = '';
+        est.pub = null; est.publicadaEn = f.alumno_publicada_en || null; est.publicadaGrupos = Array.isArray(f.alumno_grupos) ? f.alumno_grupos : []; est.alumnoGuardado = f.alumno || null;
         guardarBorrador(); pintar();
         var res = document.getElementById('clsResultado');
         if (res && document.documentElement.classList.contains('vista-celular')) res.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -294,13 +391,14 @@
     confirmar('¿Eliminar «' + titulo + '» de tus clases? No se puede deshacer.', function () {
       rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'DELETE' }).then(function () {
         est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = [];
+        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
         guardarBorrador(); aviso('Clase eliminada.');
         return cargarLista();
       }, function (e) { aviso((e && e.message) || 'No se pudo eliminar.'); }).then(pintar);
     }, { seguro: true });
   }
   function nueva() {
-    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
+    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
     if (est.clase && !est.guardada) confirmar('La clase en pantalla no está guardada. ¿Empezar otra?', siga);
     else siga();
   }
@@ -491,10 +589,50 @@
       h += '<div class="cls-items">' + g.filas.map(function (f) {
         var act = est.id && String(est.id) === String(f.id);
         return '<button type="button" class="cls-item' + (act ? ' act' : '') + '" data-abrir="' + esc(f.id) + '">' + chipTipo(f.tipo) +
-          '<span class="cls-it-tit">' + esc(f.titulo) + '</span><span class="cls-it-dur">' + esc(duracionTxt(f.duracion_min)) + '</span></button>';
+          '<span class="cls-it-tit">' + esc(f.titulo) + (f.alumno_publicada_en ? '<span class="cls-it-pub">Publicada</span>' : '') + '</span><span class="cls-it-dur">' + esc(duracionTxt(f.duracion_min)) + '</span></button>';
       }).join('') + '</div>';
     });
     return h + '</div>';
+  }
+
+  // Vista previa de lo que verá el alumno (la app del alumno la dibuja con su propio diseño).
+  function htmlVistaAlumno(v) {
+    var h = '<div class="cls-alu"><p class="cls-alu-uni">Unidad ' + esc(v.unidad) + ' · ' + (v.tipo === 'practica' ? 'Práctica' : 'Teoría') + '</p><h4>' + esc(v.titulo) + '</h4>';
+    if (v.mensaje) h += '<p class="cls-alu-msg"><b>Mensaje del profe:</b> ' + esc(v.mensaje) + '</p>';
+    if (v.lograras) h += '<p class="cls-alu-et">Lo que vas a lograr</p><p>' + esc(v.lograras) + '</p>';
+    if (v.resumen) h += '<p class="cls-alu-et">De qué trata</p><p>' + esc(v.resumen) + '</p>';
+    if (v.actividad) h += '<p class="cls-alu-et">Actividad</p>' + parrafos(v.actividad.instrucciones) + (v.actividad.entregable ? '<p><b>Entregas:</b> ' + esc(v.actividad.entregable) + '</p>' : '');
+    (v.hojas || []).forEach(function (x) { h += '<p class="cls-alu-et">' + esc(x.titulo) + '</p><div class="cls-mat-txt">' + esc(x.contenido) + '</div>'; });
+    if (v.cotejo && v.cotejo.length) h += '<p class="cls-alu-et">Cómo te van a evaluar</p>' + ul(v.cotejo.map(function (x) { return x.criterio + ' · ' + x.puntos + ' pts'; }));
+    if (v.repaso && v.repaso.length) h += '<p class="cls-alu-et">Para repasar</p>' + ul(v.repaso);
+    return h + '</div>';
+  }
+  function htmlPublicar() {
+    var c = est.clase || {}, p = est.pub, grupos = gruposMateria(), mats = c.material || [];
+    var marca = function (clave, texto) { return '<label><input type="checkbox" data-pub-inc="' + clave + '"' + (p[clave] ? ' checked' : '') + '><span class="cls-pub-txt">' + texto + '</span></label>'; };
+    var h = '<div class="cls-pub" id="clsPub"><h3>Versión para tus alumnos</h3>' +
+      '<p class="cls-nota">Solo ven lo que marques. Tu guion, la explicación, las soluciones, las respuestas y «Para ti» nunca salen de aquí.</p>';
+    h += '<p class="cls-etq">Quién la ve</p>';
+    if (grupos.length) h += '<div class="cls-pub-op">' + grupos.map(function (g) {
+      return '<label><input type="checkbox" data-pub-grupo="' + esc(g.nombre) + '"' + (p.grupos[g.nombre] ? ' checked' : '') + '><span class="cls-pub-txt">' + esc(g.nombre) + '</span></label>'; }).join('') + '</div>';
+    else h += '<p class="cls-nota">Aún no tienes grupos de esta materia: la verán todos los alumnos que la lleven.</p>';
+    h += '<p class="cls-etq">Qué incluye</p><div class="cls-pub-op cls-pub-col"><label class="fijo"><input type="checkbox" checked disabled><span class="cls-pub-txt">De qué trata y qué van a lograr</span></label>';
+    if (c.actividad && (c.actividad.instrucciones || c.actividad.entregable)) h += marca('actividad', 'Actividad y qué entregan');
+    mats.forEach(function (x, i) {
+      var q = quitarRespuestas(x.contenido);
+      h += '<label><input type="checkbox" data-pub-mat="' + i + '"' + (p.mat[i] ? ' checked' : '') + '><span class="cls-pub-txt"><span>' + esc(x.titulo || 'Hoja') + '</span>' +
+        (RX_EVALUACION.test(x.titulo || '') ? '<span class="cls-pub-ojo">Es evaluación: verían las preguntas</span>' : '') +
+        (q.cortado ? '<span class="cls-pub-sin">Se quitan las respuestas</span>' : '') + '</span></label>';
+    });
+    if ((c.lista_cotejo || []).length) h += marca('cotejo', 'Lista de cotejo (cómo los vas a evaluar)');
+    if ((c.preguntas_cierre || []).length) h += marca('repaso', 'Preguntas para repasar');
+    h += '</div><div class="field"><label for="clsPubMsg">Mensaje para el grupo (opcional)</label><textarea id="clsPubMsg" rows="2" maxlength="500" placeholder="Ej. Traigan su laptop con LOGO!Soft instalado.">' + esc(p.mensaje) + '</textarea></div>';
+    h += '<p class="cls-etq">Así la van a ver</p>' + htmlVistaAlumno(versionAlumno());
+    h += '<div class="cls-pub-bot"><button class="btn cls-guardar" data-acc="publicar"' + (p.publicando ? ' disabled' : '') + '>' +
+      (p.publicando ? 'Publicando…' : (est.publicadaEn ? 'Actualizar publicación' : (est.id && est.guardada ? 'Publicar' : 'Guardar y publicar'))) + '</button>' +
+      (est.publicadaEn ? '<button class="btn secondary" data-acc="despublicar">Dejar de publicar</button>' : '') +
+      '<button class="btn secondary" data-acc="cerrarPub">Cerrar</button></div></div>';
+    return h;
   }
 
   // Guion de la clase: la ruta (minuto de inicio y fin de cada momento) y cada momento con sus pasos.
@@ -537,13 +675,15 @@
         '<p class="cls-nota">Revísala siempre antes de usarla: Gemini puede equivocarse con datos técnicos. Lo dudoso lo marca en «Verifica antes de la clase».</p></div>';
     }
     var h = '<article class="card cls-clase">';
-    h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
+    h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + (est.publicadaEn ? '<span class="cls-tipo t-pub">Publicada para alumnos</span>' : '') + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
       '<h2>' + esc(c.titulo) + '</h2>' + (c.objetivo ? '<p class="cls-obj"><span>Objetivo</span>' + esc(c.objetivo) + '</p>' : '') + (c.resumen ? '<p class="cls-res">' + esc(c.resumen) + '</p>' : '') + '</header>';
     h += '<div class="cls-acciones">' +
       (est.guardada ? '<span class="cls-guardada">' + ICONO.palomita + 'Guardada</span>' : '<button class="btn cls-guardar" data-acc="guardar"' + (est.guardando || est.generando ? ' disabled' : '') + '>' + (est.guardando ? 'Guardando…' : (est.id ? 'Guardar cambios' : 'Guardar')) + '</button>') +
       '<button class="btn secondary" data-acc="verAjuste"' + (est.generando ? ' disabled' : '') + '>Ajustar</button>' +
       '<button class="btn secondary" data-acc="copiar">Copiar</button>' +
-      '<button class="btn secondary" data-acc="nueva">Nueva</button></div>';
+      '<button class="btn secondary" data-acc="nueva">Nueva</button>' +
+      '<button class="btn secondary cls-para-alu" data-acc="verPub"' + (est.generando ? ' disabled' : '') + '>' + (est.publicadaEn ? 'Para alumnos (publicada)' : 'Para alumnos') + '</button></div>';
+    if (est.pub && !est.generando) h += htmlPublicar();
     if (est.generando) h += '<p class="cls-ajustando">' + ICONO.chispa + 'Gemini está aplicando el cambio… <span id="clsSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span></p>';
     else if (est.verAjuste) {
       h += '<div class="cls-ajuste"><label for="clsAjuste">¿Qué le cambio?</label>' +
@@ -598,7 +738,16 @@
     return h + '</article>';
   }
 
+  // Al redibujar, el campo que tenía el foco lo pierde y su «change» puede pedir otro dibujo en medio del primero
+  // (el mensaje de «Para alumnos»): ese segundo dibujo espera a que termine el primero.
+  var pintando = false, repintar = false;
   function pintar() {
+    if (pintando) { repintar = true; return; }
+    pintando = true;
+    try { pintarAhora(); } finally { pintando = false; }
+    if (repintar) { repintar = false; pintar(); }
+  }
+  function pintarAhora() {
     if (!raiz || !document.body.contains(raiz)) return;
     // Lo que se está escribiendo no se pierde al redibujar.
     var a = document.activeElement, idFoco = a && raiz.contains(a) ? a.id : '', sel = null;
@@ -641,6 +790,10 @@
     else if (acc === 'copiar') { if (est.clase) copiar(textoPlano(est.clase, est.meta), 'Clase copiada. Pégala en Word, Docs o donde la necesites.'); }
     else if (acc === 'nueva') nueva();
     else if (acc === 'eliminar') eliminar();
+    else if (acc === 'verPub') abrirPublicar();
+    else if (acc === 'cerrarPub') { est.pub = null; pintar(); }
+    else if (acc === 'publicar') publicar();
+    else if (acc === 'despublicar') despublicar();
     else if (acc === 'guardarClave') guardarClaveIA();
     else if (acc === 'cambiarClave') { est.ia.verCampo = true; est.ia.error = ''; pintar(); }
     else if (acc === 'cancelarClave') { est.ia.verCampo = false; est.ia.error = ''; pintar(); }
@@ -653,11 +806,16 @@
     if (t.id === 'clsTema') { est.tema = t.value; guardarBorrador(); var marcar = raiz.querySelectorAll('.cls-sug-b[data-sug]'); var lista = sugerencias(); marcar.forEach(function (b) { var s = lista[Number(b.getAttribute('data-sug'))]; b.classList.toggle('act', !!s && clave(s.t) === clave(t.value)); }); }
     else if (t.id === 'clsNotas') { est.notas = t.value; guardarBorrador(); }
     else if (t.id === 'clsAjuste') est.ajuste = t.value;
+    else if (t.id === 'clsPubMsg' && est.pub) est.pub.mensaje = t.value;
   }
   function alCambiar(ev) {
     var t = ev.target;
     if (t.id === 'clsMateria') { est.materia = t.value; est.unidad = 1; est.verTodas = false; guardarBorrador(); pintar(); }
     else if (t.id === 'clsUnidad') { est.unidad = Number(t.value) || 1; est.verTodas = false; guardarBorrador(); pintar(); }
+    else if (est.pub && t.hasAttribute('data-pub-grupo')) { est.pub.grupos[t.getAttribute('data-pub-grupo')] = t.checked; pintar(); }
+    else if (est.pub && t.hasAttribute('data-pub-mat')) { est.pub.mat[Number(t.getAttribute('data-pub-mat'))] = t.checked; pintar(); }
+    else if (est.pub && t.hasAttribute('data-pub-inc')) { est.pub[t.getAttribute('data-pub-inc')] = t.checked; pintar(); }
+    else if (est.pub && t.id === 'clsPubMsg') { est.pub.mensaje = t.value; pintar(); }
   }
   function alTecla(ev) {
     if (ev.key !== 'Enter') return;
@@ -690,5 +848,5 @@
     } else if (est.generando) empezarReloj();
   }
 
-  window.FullStatusClases = { montar: montar, _estado: est, _textoPlano: textoPlano };
+  window.FullStatusClases = { montar: montar, _estado: est, _textoPlano: textoPlano, _quitarRespuestas: quitarRespuestas, _versionAlumno: versionAlumno };
 })();
