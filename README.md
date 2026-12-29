@@ -274,6 +274,11 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-29 16:45 (México) — Clases: correcciones tras la crítica de la clase 1 (Supabase, Windows y APK)
+- **Pedido:** «Da tu opinión muy crítica, ¿es bueno empezar así de rápido?» sobre la clase 1 generada con el guion nuevo. Lo visto: la hora llena sin margen y con 4 momentos; el reglamento (seguridad) al final con 15 min; faltaba formar equipos por estación; la revisión del diagnóstico se comía el tiempo del reglamento; objetivo desde el profesor («Aplica…»); «30 copias» y «LOGO! 8» inventados; señales para avanzar como «están atentos»; arranque con el profesor hablando solo; «Prepara» y «Lleva» repetidos. En pantalla: los minutos de la ruta se cortaban («10–») y el texto del pizarrón no se veía completo.
+- **`ia-clases` versión 5:** margen para imprevistos (≈5 min en 1 h, 10 en 2 h) sin recortar nunca la seguridad; empezar con algo que enganche; objetivo que empieza con «Al terminar, cada alumno…»; «revisa» como evidencia de aprendizaje; no inventar cantidad de alumnos ni de copias; «materiales» sin repetir «preparacion»; el modelo de LOGO! del laboratorio aún sin confirmar; plan de la clase 1 completo (encuadre breve, diagnóstico de 15 min, reglamento regla por regla con su porqué y firmado, equipos por estación; la revisión del diagnóstico al inicio de la clase 2).
+- **App:** la ruta no parte los minutos; el pizarrón acomoda el texto normal al ancho y solo las tablas con columnas o diagramas se recorren de lado.
+
 ### 2026-12-29 15:40 (México) — Se elimina el usuario HELLO
 - **Pedido:** «Elimina hello, mi usuario de prueba es 123456».
 - **Supabase:** se borró el registro de HELLO (matrícula 12345, grupo 7A, ya inactivo). No tenía asistencias, calificaciones, exámenes, asignaciones ni sesiones. El usuario de prueba es **123456** (IKO NIK, grupo de prueba 12F, `config.grupo_prueba`), que ve todas las materias configuradas y todas las clases publicadas.

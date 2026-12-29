@@ -647,7 +647,8 @@
       if (x.proposito) h += '<p class="cls-prop">' + esc(x.proposito) + '</p>';
       if (pasos.length) {
         h += '<ol class="cls-guion">' + pasos.map(function (p) {
-          var arte = /--|\|/.test(p.pizarron || '');
+          // Tablas con columnas (varios espacios seguidos) y diagramas con caracteres no se parten; el texto normal sí.
+          var arte = /--|\||\S {2,}\S|[─│┌┐└┘├┤]/.test(p.pizarron || '');
           return '<li>' + (p.hacer ? '<p class="cls-hacer">' + esc(p.hacer) + '</p>' : '') +
             (p.decir ? '<blockquote class="cls-decir"><span>Di</span>' + esc(p.decir) + '</blockquote>' : '') +
             (p.pizarron ? '<div class="cls-piz"><span>Pizarrón</span><pre' + (arte ? ' class="cls-arte"' : '') + '>' + esc(p.pizarron) + '</pre></div>' : '') +

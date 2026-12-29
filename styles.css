@@ -945,7 +945,7 @@ html.vista-celular .cls-form{order:1;} html.vista-celular .cls-der{order:2;} htm
 .cls-antes h4:first-of-type{margin-top:0;}
 .cls-ruta{list-style:none;padding:0 !important;margin:0 0 12px !important;display:flex;flex-wrap:wrap;gap:6px;}
 .cls-ruta li{margin:0;display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-radius:99px;background:var(--bg);font-size:.8rem;font-weight:600;color:var(--ink-2);max-width:none;}
-.cls-ruta li span{display:inline-grid;place-items:center;min-width:44px;height:22px;padding:0 6px;border-radius:99px;background:var(--brand-primary);color:#fff;font-size:.72rem;font-weight:700;}
+.cls-ruta li span{flex:0 0 auto;white-space:nowrap;display:inline-grid;place-items:center;min-width:44px;height:22px;padding:0 6px;border-radius:99px;background:var(--brand-primary);color:#fff;font-size:.72rem;font-weight:700;}
 .cls-tiempos{gap:12px !important;}
 .cls-mom{padding:12px 14px 14px !important;}
 .cls-prop{margin:2px 0 8px !important;color:var(--ink-soft);font-size:.88rem;}
@@ -957,8 +957,9 @@ html.vista-celular .cls-form{order:1;} html.vista-celular .cls-der{order:2;} htm
 .cls-decir span, .cls-piz > span, .cls-preg > span{display:block;font-size:.7rem;font-weight:700;letter-spacing:.02em;color:var(--ink-soft);margin-bottom:2px;}
 .cls-decir span{color:var(--accent-texto);}
 .cls-piz{margin:0 0 6px;padding:8px 12px;border:1.5px solid #CBD2E0;border-radius:12px;background:#fff;}
-/* Lo del pizarrón conserva sus renglones y columnas (tablas con espacios, diagramas): si no cabe, se recorre de lado. */
-.cls-piz pre{margin:0;white-space:pre;overflow-x:auto;font:500 .8rem/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--ink);}
+/* Pizarrón: el texto normal se acomoda al ancho; tablas con columnas y diagramas conservan sus renglones y se recorren de lado. */
+.cls-piz pre{margin:0;white-space:pre-wrap;word-break:break-word;font:500 .8rem/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--ink);}
+.cls-piz pre.cls-arte{white-space:pre;overflow-x:auto;word-break:normal;}
 .cls-preg{margin:0 0 6px;padding:8px 12px;border-radius:12px;background:#ECE8FD;}
 .cls-preg > span{color:#4B33B8;}
 .cls-preg p{margin:0 !important;font-size:.9rem;}
