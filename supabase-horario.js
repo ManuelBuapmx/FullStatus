@@ -2,7 +2,7 @@
    PRISMAL MESH (29/dic/2026): «quiero que se vean los horarios de cada materia y que en las apps de admin haya opción para
    cargar horario, la IA los analice y los acomode automáticamente».
 
-   - Grupos → tarjeta «Mi horario»: «Cargar foto o PDF» manda el archivo a la función ia-horario (Gemini gratis, la misma
+   - Grupos → tarjeta «Mi horario»: «Cargar horario (foto o PDF)» manda el archivo a la función ia-horario (Gemini gratis, la misma
      clave de «Clases»), que lo lee y lo acomoda (días, horas, materias del catálogo, grupos «5A», bloques seguidos unidos,
      choques). El profesor revisa y corrige la tabla y la guarda (RPC horario_guardar: reemplaza el horario completo).
      También se puede escribir o editar a mano, y se marcan los «Días sin clase» (tabla dias_sin_clase).
@@ -20,7 +20,7 @@
      fechas(materia, grupo, desde, hasta), actual(fecha), siguiente(fecha), sinClase(), claveGrupo(t), resumenMateria(materia),
      textoSesion(s) }
    Cuando cambia el horario se dispara el evento «fullstatus:horario» en window.
-   30/dic/2026 — «agrega cargar calendario escolar para leerlo con IA»: en «Días sin clase», «Cargar calendario escolar»
+   30/dic/2026 — «agrega cargar calendario escolar para leerlo con IA»: «Cargar calendario escolar» (junto a «Cargar horario»)
    (foto o PDF) manda el archivo a ia-horario (accion «calendario»). La app muestra lo detectado: los días sin clase que
    vienen marcados (ya seleccionados y editables) y aparte, plegadas y sin marcar, las evaluaciones, las otras fechas y las
    que ya pasaron. Lo que el profesor guarda va a la tabla dias_sin_clase (Clases y Pasar lista lo usan en seguida).
@@ -47,7 +47,7 @@
     leyendo: false, inicio: 0, errorLeer: '', notas: '', verNotas: false, archivo: '',
     guardando: false, errorGuardar: '',
     verSinClase: false, nuevoDesde: '', nuevoHasta: '', nuevoMotivo: '', guardandoDia: false,
-    cal: null, calLeyendo: false, calInicio: 0, calArchivo: '', calError: '', calDudas: [], notasCal: '', verNotasCal: false, guardandoCal: false, calErrorGuardar: ''
+    cal: null, calLeyendo: false, calInicio: 0, calArchivo: '', calError: '', calDudas: [], guardandoCal: false, calErrorGuardar: ''
   };
   var raiz = null, reloj = null;
 
@@ -250,7 +250,7 @@
   function leerConGemini(file) {
     if (est.leyendo || est.calLeyendo) return;
     if (!haySesion()) { est.errorLeer = 'Inicia sesión de administrador en «☁ Alumnos» para leer el horario.'; pintar(); return; }
-    est.leyendo = true; est.inicio = Date.now(); est.errorLeer = ''; est.archivo = file ? file.name || '' : ''; pintar(); empezarReloj();
+    est.leyendo = true; est.inicio = Date.now(); est.errorLeer = ''; est.calError = ''; est.calDudas = []; est.archivo = file ? file.name || '' : ''; pintar(); empezarReloj();
     leerArchivo(file).then(function (archivo) {
       return sesion().funcion(FUNCION, { accion: 'leer', latido: true, archivo: archivo, materias: catalogoMaterias(), grupos: gruposEquipo(), notas: est.notas.trim() });
     }).then(function (r) {
@@ -279,10 +279,10 @@
   function leerCalendario(file) {
     if (est.calLeyendo || est.leyendo) return;
     if (!haySesion()) { est.calError = 'Inicia sesión de administrador en «☁ Alumnos» para leer el calendario.'; pintar(); return; }
-    est.calLeyendo = true; est.calInicio = Date.now(); est.calError = ''; est.calDudas = []; est.calArchivo = file ? file.name || '' : ''; pintar();
+    est.calLeyendo = true; est.calInicio = Date.now(); est.calError = ''; est.calDudas = []; est.errorLeer = ''; est.calArchivo = file ? file.name || '' : ''; pintar();
     pararReloj(); reloj = setInterval(function () { var t = raiz && raiz.querySelector('#horCalSeg'); if (t) t.textContent = Math.round((Date.now() - est.calInicio) / 1000) + ' s'; }, 1000);
     leerArchivo(file).then(function (archivo) {
-      return sesion().funcion(FUNCION, { accion: 'calendario', latido: true, archivo: archivo, notas: est.notasCal.trim() });
+      return sesion().funcion(FUNCION, { accion: 'calendario', latido: true, archivo: archivo, notas: est.notas.trim() });
     }).then(function (r) {
       if (r && r.sinSesion) throw sinSesionErr();
       if (r && r.error && !r.ok) { var e = new Error(r.mensaje || 'No se pudo leer el calendario.'); e.dudas = r.dudas; throw e; }
@@ -494,20 +494,7 @@
     }).join('') + (ordenA.length ? '<li class="hor-totales-act"><span class="hor-punto hor-punto-act"></span><b>Actividades</b><span>' + ordenA.map(function (k) { return esc(bonito(acts[k].nombre)) + ' ' + esc(duracionTxt(acts[k].min)); }).join(', ') + ' (no cuentan como clases)</span></li>' : '') + '</ul>';
   }
   function htmlSinClase() {
-    var h = '<div class="hor-sinclase"><h3>Días sin clase</h3><p class="helptext">En estas fechas Clases no pone sesiones y Pasar lista no abre grupos. Carga el calendario escolar para sacarlos de ahí, o agrégalos a mano.</p>';
-    if (haySesion()) {
-      if (est.calLeyendo) {
-        h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo el calendario…</b><span><span id="horCalSeg">' + Math.round((Date.now() - est.calInicio) / 1000) + ' s</span>' + (est.calArchivo ? ' · ' + esc(est.calArchivo) : '') + '</span></div></div>';
-      }
-      h += '<div class="row hor-botones hor-cal-botones"><label class="btn hor-subir' + (est.calLeyendo || est.leyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>Cargar calendario escolar</span><input type="file" id="horCalArchivo" accept="image/*,application/pdf"' + (est.calLeyendo || est.leyendo ? ' disabled' : '') + '></label></div>';
-      if (est.verNotasCal || est.notasCal) h += '<div class="field hor-notas"><label for="horCalNotas">Indicaciones para leerlo (opcional)</label><input type="text" id="horCalNotas" maxlength="600" placeholder="Ej. Los días en verde son vacaciones" value="' + esc(est.notasCal) + '"></div>';
-      else h += '<button type="button" class="link-sutil hor-link" data-hor="notasCal">+ Indicaciones para leerlo</button>';
-      if (est.calError && !est.calLeyendo) {
-        h += '<p class="hor-error">' + esc(est.calError) + '</p>';
-        if (est.calDudas.length) h += '<div class="hor-dudas"><ul>' + est.calDudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
-      }
-      h += '<p class="helptext hor-privado">Para leerlo, la app manda el archivo a Google Gemini (gratis). Google puede usarlo para mejorar sus modelos: no subas documentos con datos de alumnos.</p>';
-    }
+    var h = '<div class="hor-sinclase"><h3>Días sin clase</h3><p class="helptext">En estas fechas Clases no pone sesiones y Pasar lista no abre grupos. Usa «Cargar calendario escolar» (arriba) para sacarlos del calendario, o agrégalos a mano.</p>';
     if (est.sinClase.length) {
       h += '<ul class="hor-dias">' + agruparSinClase().map(function (g) {
         var n = g.fechas.length;
@@ -621,19 +608,28 @@
       h += '<p class="hor-error">' + esc(est.errorLeer) + '</p>';
       if (est.dudas.length) h += '<div class="hor-dudas"><ul>' + est.dudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
     }
+    if (est.calLeyendo) {
+      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo el calendario…</b><span><span id="horCalSeg">' + Math.round((Date.now() - est.calInicio) / 1000) + ' s</span>' + (est.calArchivo ? ' · ' + esc(est.calArchivo) : '') + '</span></div></div>';
+    }
+    if (est.calError && !est.calLeyendo) {
+      h += '<p class="hor-error hor-cal-error">' + esc(est.calError) + '</p>';
+      if (est.calDudas.length) h += '<div class="hor-dudas"><ul>' + est.calDudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
+    }
     if (est.filas.length) {
       h += htmlSemana() + htmlTotales();
     } else if (!est.leyendo) {
-      h += '<p class="helptext hor-intro">Toma una foto o una captura de tu horario (o elige el PDF de la universidad). La app lo lee, lo acomoda por día y hora, y tú lo revisas antes de guardarlo. Con él, Pasar lista abre el grupo que te toca y Clases sabe la fecha y la duración de cada sesión.</p>';
+      h += '<p class="helptext hor-intro">Toma una foto o una captura de tu horario (o elige el PDF de la universidad). La app lo lee, lo acomoda por día y hora, y tú lo revisas antes de guardarlo. Con él, Pasar lista abre el grupo que te toca y Clases sabe la fecha y la duración de cada sesión. Carga también el calendario escolar para que la app sepa qué días no hay clases.</p>';
     }
     if (haySesion()) {
       h += '<div class="row hor-botones">' +
-        '<label class="btn hor-subir' + (est.leyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>' + (est.filas.length ? 'Cargar otro horario' : 'Cargar foto o PDF') + '</span><input type="file" id="horArchivo" accept="image/*,application/pdf"' + (est.leyendo ? ' disabled' : '') + '></label>' +
+        '<label class="btn hor-subir' + (est.leyendo || est.calLeyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>' + (est.filas.length ? 'Cargar otro horario' : 'Cargar horario (foto o PDF)') + '</span><input type="file" id="horArchivo" accept="image/*,application/pdf"' + (est.leyendo || est.calLeyendo ? ' disabled' : '') + '></label>' +
+        // 30/dic/2026: a la vista (antes estaba dentro de «Días sin clase» y no se encontraba).
+        '<label class="btn hor-subir hor-subir-sec' + (est.leyendo || est.calLeyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>Cargar calendario escolar</span><input type="file" id="horCalArchivo" accept="image/*,application/pdf"' + (est.leyendo || est.calLeyendo ? ' disabled' : '') + '></label>' +
         '<button type="button" class="btn secondary" data-hor="editar"' + (est.leyendo ? ' disabled' : '') + '>' + (est.filas.length ? 'Editar' : 'Escribirlo a mano') + '</button>' +
         '<button type="button" class="btn secondary" data-hor="verSinClase" aria-expanded="' + est.verSinClase + '">Días sin clase' + (est.sinClase.length ? ' (' + est.sinClase.length + ')' : '') + '</button></div>';
-      if (est.verNotas || est.notas) h += '<div class="field hor-notas"><label for="horNotas">Indicaciones para leerlo (opcional)</label><input type="text" id="horNotas" maxlength="600" placeholder="Ej. Lo de los martes es en el Lab. 2" value="' + esc(est.notas) + '"></div>';
+      if (est.verNotas || est.notas) h += '<div class="field hor-notas"><label for="horNotas">Indicaciones para leerlo (opcional)</label><input type="text" id="horNotas" maxlength="600" placeholder="Ej. Lo de los martes es en el Lab. 2 · En el calendario, lo verde es vacaciones" value="' + esc(est.notas) + '"></div>';
       else h += '<button type="button" class="link-sutil hor-link" data-hor="notas">+ Indicaciones para leerlo</button>';
-      h += '<p class="helptext hor-privado">Para leerlo, la app manda el archivo a Google Gemini (gratis), junto con los nombres de tus materias y grupos. Google puede usarlo para mejorar sus modelos: no subas listas de alumnos.</p>';
+      h += '<p class="helptext hor-privado">Para leer tu horario o tu calendario, la app manda el archivo a Google Gemini (gratis); con el horario van también los nombres de tus materias y grupos. Google puede usarlo para mejorar sus modelos: no subas listas de alumnos.</p>';
       if (est.filas.length) h += '<button type="button" class="link-sutil hor-borrar" data-hor="borrar">Borrar horario</button>';
     }
     if (est.verSinClase) h += htmlSinClase();
@@ -671,7 +667,6 @@
     else if (acc === 'agregarDia') agregarSinClase();
     else if (acc === 'guardarCal') guardarCalendario();
     else if (acc === 'cancelarCal') confirmar('¿Descartar el calendario detectado? No se guardó nada.', function () { est.cal = null; est.modo = 'ver'; est.calErrorGuardar = ''; pintar(); });
-    else if (acc === 'notasCal') { est.verNotasCal = true; pintar(); var nc = document.getElementById('horCalNotas'); if (nc) nc.focus(); }
     else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('horNotas'); if (n) n.focus(); }
     else if (acc === 'borrar') borrarHorario();
     else if (acc === 'recargar') cargar();
@@ -688,7 +683,6 @@
     var cc = t.getAttribute('data-cal-campo');
     if (cc && est.cal && est.cal.fechas[i]) { est.cal.fechas[i][cc] = t.value; return; }
     if (t.id === 'horNotas') est.notas = t.value;
-    else if (t.id === 'horCalNotas') est.notasCal = t.value;
     else if (t.id === 'horDiaDesde') est.nuevoDesde = t.value;
     else if (t.id === 'horDiaHasta') est.nuevoHasta = t.value;
     else if (t.id === 'horDiaMotivo') est.nuevoMotivo = t.value;
