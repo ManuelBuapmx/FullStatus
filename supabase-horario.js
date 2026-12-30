@@ -126,6 +126,9 @@
   }
   function cargar() {
     if (!haySesion()) return Promise.resolve(false);
+    // La primera lectura avisa siempre al terminar (aunque el horario siga vacío o falle): Clases espera ese aviso para dejar
+    // de decir «Leyendo tu horario…» y explicar qué falta.
+    var primera = !est.cargadoUnaVez;
     est.cargando = true; est.error = ''; pintar();
     return Promise.all([
       rest('horario?select=materia,grupo,dia,inicio,fin,aula,tipo&order=dia.asc,inicio.asc'),
@@ -142,7 +145,7 @@
       if (esFaltaTabla(e)) est.sinTabla = true;
       else if (!e.sinSesion) est.error = (e && e.message) || 'No se pudo leer tu horario.';
       return false;
-    }).then(function (ok) { est.cargando = false; pintar(); return ok; });
+    }).then(function (ok) { est.cargando = false; pintar(); if (primera) avisarCambio(); return ok; });
   }
 
   // Sesiones de una materia (y de un grupo, si se pide) ordenadas por día y hora.

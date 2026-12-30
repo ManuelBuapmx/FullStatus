@@ -1141,6 +1141,13 @@ html.vista-celular .hor-td:first-child{grid-column:1 / -1;}
 .cls-dur-hor .cls-etq{margin:0;}
 .cls-ses-res{margin:-4px 0 12px;}
 .cls-it-fecha{display:block;font-size:.74rem;color:var(--ink-soft);white-space:nowrap;}
+/* Clases siempre desde el horario (30/dic/2026): lo que falta para preparar una clase. */
+.cls-hor-falta{background:var(--accent-soft);color:var(--accent-texto);border-radius:12px;padding:12px 14px;margin:2px 0 14px;font-size:.9rem;}
+.cls-hor-falta b{display:block;font-size:.95rem;}
+.cls-hor-falta p{margin:4px 0 10px;line-height:1.45;}
+.cls-hor-falta.cargando p{margin:0;font-weight:600;}
+.cls-hor-falta .btn{margin:0;}
+.cls-generar.sin-horario{opacity:.5;cursor:not-allowed;}
 
 /* Mi horario: actividades complementarias (30/dic/2026). */
 .hor-act{border:1.5px solid var(--line);border-radius:14px;padding:10px 14px;margin-top:14px;}

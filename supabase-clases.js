@@ -95,7 +95,7 @@
   ];
 
   var est = {
-    materia: '', unidad: 1, tipo: 'teoria', tema: '', duracion: 120, notas: '', verNotas: false, sesionSel: '', grupoH: '',
+    materia: '', unidad: 1, tipo: 'teoria', tema: '', notas: '', verNotas: false, sesionSel: '', grupoH: '',
     generando: false, inicio: 0, error: '',
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
@@ -164,7 +164,10 @@
   // ------------------------------------------------------------------------- horario (29/dic/2026, supabase-horario.js)
   // Con el horario cargado, cada clase se prepara para una SESIÓN real de la unidad: su fecha, su duración y su número
   // («Clase 3 de 9»). Las fechas salen de los días y horas del horario dentro del periodo de la unidad, sin los días sin
-  // clase. Si no hay horario (o se elige «Sin fecha»), todo funciona como antes.
+  // clase.
+  // 30/dic/2026: «necesito que el generador de clases se sincronice con el horario ya que tienen que generarse las clases de
+  // acuerdo al horario y no estarme preguntando cuánto dura». Ya no hay botones de duración ni opción «Sin fecha»: sin
+  // horario (o si la materia no está en él) la app explica qué falta, lleva a Grupos → «Mi horario» y no deja generar.
   var DIAS_L = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
   var MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   function hor() { return window.FullStatusHorario || null; }
@@ -187,7 +190,6 @@
   }
   // La sesión elegida; si no se ha elegido, la próxima (desde hoy) que todavía no tiene clase preparada.
   function sesionElegida() {
-    if (est.sesionSel === 'libre') return null;
     var ses = sesionesUnidad();
     if (!ses.length) return null;
     var s = ses.find(function (x) { return x.clave === est.sesionSel; });
@@ -195,7 +197,23 @@
     var hoy = hoyISO();
     return ses.find(function (x) { return x.fecha >= hoy && !claseEnFecha(x.fecha); }) || ses.find(function (x) { return !claseEnFecha(x.fecha); }) || ses[0];
   }
-  function duracionElegida() { var s = sesionElegida(); return s ? s.minutos : est.duracion; }
+  function duracionElegida() { var s = sesionElegida(); return s ? s.minutos : 0; }
+  // Por qué no se puede preparar la clase con el horario (o 'ok'). texto: lo que se le explica al profesor.
+  function estadoHorario() {
+    var h = hor(), u = unidadesActuales()[est.unidad - 1] || {}, nom = u.nombre || ('Unidad ' + est.unidad);
+    var ir = 'Carga tu horario en Grupos → «Mi horario» y vuelve aquí.';
+    if (!h) return { motivo: 'sin_horario', texto: 'Cada clase se prepara para una sesión de tu horario: de ahí salen la fecha, la hora y cuánto dura. ' + ir };
+    if (!h.sesiones().length) {
+      var eh = h._estado || {};
+      if (!eh.cargadoUnaVez && !eh.error && !eh.sinTabla && haySesion()) return { motivo: 'cargando', texto: 'Leyendo tu horario…' };
+      if (eh.error && !eh.cargadoUnaVez) return { motivo: 'error', texto: 'No se pudo leer tu horario (' + eh.error + '). Sin él no se sabe la fecha ni cuánto dura la clase.' };
+      return { motivo: 'sin_horario', texto: 'Cada clase se prepara para una sesión de tu horario: de ahí salen la fecha, la hora y cuánto dura. ' + ir };
+    }
+    if (!gruposHorario().length) return { motivo: 'sin_materia', texto: bonito(est.materia) + ' no está en tu horario. Agrégala en Grupos → «Mi horario» para preparar sus clases.' };
+    if (!u.desde || !u.hasta) return { motivo: 'sin_fechas', texto: nom + ' no tiene fechas. Ponle sus fechas en Grupos para saber qué clases de tu horario le tocan.' };
+    if (!sesionesUnidad().length) return { motivo: 'sin_sesiones', texto: 'Tu horario no tiene clases de esta materia entre el ' + fechaC(u.desde) + ' y el ' + fechaC(u.hasta) + ' (' + nom + '). Revisa tu horario o las fechas de la unidad.' };
+    return { motivo: 'ok', texto: '' };
+  }
 
   function sugerencias() {
     var k = clave(est.materia), s = SUGERENCIAS.find(function (x) { return x.patron.test(k); });
@@ -208,7 +226,7 @@
   function guardarBorrador() {
     try {
       localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
-        materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, duracion: est.duracion, notas: est.notas,
+        materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, notas: est.notas,
         clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes,
         publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado, revision: est.revision
       }));
@@ -221,7 +239,6 @@
       ['materia', 'tema', 'notas', 'modelo'].forEach(function (k) { if (typeof b[k] === 'string') est[k] = b[k]; });
       if (b.tipo === 'practica' || b.tipo === 'teoria') est.tipo = b.tipo;
       if (Number(b.unidad) > 0) est.unidad = Number(b.unidad);
-      if (Number(b.duracion) > 0) est.duracion = Number(b.duracion);
       if (b.clase && typeof b.clase === 'object') {
         est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : [];
         est.publicadaEn = b.publicadaEn || null; est.publicadaGrupos = Array.isArray(b.publicadaGrupos) ? b.publicadaGrupos : []; est.alumnoGuardado = b.alumnoGuardado || null;
@@ -253,6 +270,15 @@
     if (est.generando) return;
     if (!est.materia) { est.error = 'Elige la materia.'; pintar(); return; }
     if (!est.tema.trim()) { est.error = 'Escribe el tema de la clase o toca una sugerencia.'; pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); return; }
+    // La fecha y la duración salen del horario: sin una sesión no se genera (antes se preguntaba cuánto dura).
+    var eh = estadoHorario();
+    if (eh.motivo !== 'ok' || !sesionElegida()) {
+      // El aviso de lo que falta ya está en el formulario: se lleva la vista ahí en lugar de repetirlo en rojo.
+      est.error = eh.motivo === 'ok' ? 'Elige la sesión de tu horario.' : ''; pintar();
+      var av = raiz && raiz.querySelector('.cls-hor-falta');
+      if (av && av.scrollIntoView) av.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     var siga = function () {
       var u = unidadesActuales()[est.unidad - 1] || {};
       var s = sesionElegida(), ses = s ? sesionesUnidad() : [];
@@ -635,13 +661,9 @@
         return '<button type="button" class="cls-sug-b' + (i === elegida ? ' act' : '') + '" data-sug="' + i + '">' + esc(s.t) + '</button>';
       }).join('') + (verTodas ? '' : '<button type="button" class="cls-sug-mas" data-acc="verTodas">+ ' + (sug.length - 4) + ' más</button>') + '</div>';
     }
-    var sElegida = sesionElegida();
-    if (sElegida) {
+    var sElegida = sesionElegida(), horOk = estadoHorario().motivo === 'ok' && !!sElegida;
+    if (horOk) {
       h += '<p class="cls-dur-hor"><span class="cls-etq">Duración</span><b>' + esc(duracionTxt(sElegida.minutos)) + '</b> según tu horario</p>';
-    } else {
-      h += '<div class="field"><span class="cls-etq">Duración</span><div class="cls-seg cls-dur" role="group" aria-label="Duración">' + [60, 120, 180].map(function (m) {
-        return '<button type="button" data-dur="' + m + '" aria-pressed="' + (est.duracion === m) + '"' + (est.duracion === m ? ' class="act"' : '') + '>' + duracionTxt(m) + '</button>';
-      }).join('') + '</div></div>';
     }
     if (est.verNotas || est.notas) {
       h += '<div class="field"><label for="clsNotas">Indicaciones para Gemini (opcional)</label><textarea id="clsNotas" rows="3" maxlength="1500" placeholder="Ej. Mis alumnos ya vieron el arranque-paro; incluye un reto extra para los que terminen antes.">' + esc(est.notas) + '</textarea></div>';
@@ -651,7 +673,7 @@
     if (est.ia.estado === 'no' || est.ia.verCampo) {
       h += htmlClaveIA();
     } else {
-      h += '<button class="btn cls-generar" id="clsGenerar" data-acc="generar"' + (est.generando ? ' disabled' : '') + '>' + ICONO.chispa +
+      h += '<button class="btn cls-generar' + (horOk ? '' : ' sin-horario') + '" id="clsGenerar" data-acc="generar"' + (est.generando || !horOk ? ' disabled' : '') + '>' + ICONO.chispa +
         (est.generando ? '<span>Preparando… <span id="clsSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span></span>' : '<span>Generar con Gemini</span>') + '</button>';
       if (est.error && !est.clase) h += '<p class="cls-error">' + esc(est.error) + '</p>';
       h += '<p class="cls-nota">A Gemini solo se envía el tema. Nunca datos de alumnos.' +
@@ -661,12 +683,9 @@
   }
 
   function htmlSesionHorario() {
-    var h = hor();
-    if (!h) return '';
+    var h = hor(), eh = estadoHorario();
     var grupos = gruposHorario(), u = unidadesActuales()[est.unidad - 1] || {};
-    if (!grupos.length) {
-      return h.sesiones().length ? '<p class="cls-nota cls-ses-res">Esta materia no está en tu horario: elige la duración a mano.</p>' : '';
-    }
+    if (eh.motivo !== 'ok' && eh.motivo !== 'sin_sesiones' && eh.motivo !== 'sin_fechas') return htmlFaltaHorario(eh);
     var out = '';
     if (grupos.length > 1) {
       out += '<div class="field"><label for="clsGrupoH">Grupo</label><select id="clsGrupoH">' + grupos.map(function (g) {
@@ -674,16 +693,29 @@
       }).join('') + '</select></div>';
     }
     var ses = sesionesUnidad();
-    if (!ses.length) {
-      return out + '<p class="cls-nota cls-ses-res">' + (u.desde ? 'Tu horario no tiene clases de esta materia en esta unidad (' + esc(fechaC(u.desde)) + ' al ' + esc(fechaC(u.hasta)) + ').' : 'Esta unidad no tiene fechas: elige la duración a mano.') + '</p>';
-    }
+    if (!ses.length) return out + htmlFaltaHorario(eh);
     var elegida = sesionElegida(), total = ses.reduce(function (t, s) { return t + s.minutos; }, 0);
+    var preparadas = ses.filter(function (s) { return claseEnFecha(s.fecha); }).length;
     out += '<div class="field"><label for="clsSesion">Sesión</label><select id="clsSesion">' + ses.map(function (s) {
       var ya = claseEnFecha(s.fecha);
       return '<option value="' + esc(s.clave) + '"' + (elegida && elegida.clave === s.clave ? ' selected' : '') + '>Clase ' + s.n + ' · ' + esc(fechaC(s.fecha)) + ' · ' + esc(h.horaBonita(s.inicio)) + '–' + esc(h.horaBonita(s.fin)) + ' (' + esc(duracionTxt(s.minutos)) + ')' + (ya ? ' · ya preparada' : '') + '</option>';
-    }).join('') + '<option value="libre"' + (est.sesionSel === 'libre' ? ' selected' : '') + '>Sin fecha (elegir la duración)</option></select></div>';
-    out += '<p class="cls-nota cls-ses-res">' + esc(u.nombre || ('Unidad ' + est.unidad)) + ': ' + ses.length + (ses.length === 1 ? ' clase' : ' clases') + ' en tu horario (' + esc(duracionTxt(total)) + '), del ' + esc(fechaC(ses[0].fecha)) + ' al ' + esc(fechaC(ses[ses.length - 1].fecha)) + '.' + (elegida && elegida.aula ? ' Lugar: ' + esc(elegida.aula) + '.' : '') + '</p>';
+    }).join('') + '</select></div>';
+    out += '<p class="cls-nota cls-ses-res">' + esc(u.nombre || ('Unidad ' + est.unidad)) + ': ' + ses.length + (ses.length === 1 ? ' clase' : ' clases') + ' en tu horario (' + esc(duracionTxt(total)) + '), del ' + esc(fechaC(ses[0].fecha)) + ' al ' + esc(fechaC(ses[ses.length - 1].fecha)) + '.' + (elegida && elegida.aula ? ' Lugar: ' + esc(elegida.aula) + '.' : '') +
+      (preparadas ? ' Preparadas: ' + preparadas + ' de ' + ses.length + '.' : '') +
+      (preparadas === ses.length ? ' Ya están todas: si generas otra, queda como otra versión de la clase que elijas.' : '') + '</p>';
     return out;
+  }
+  // Lo que falta para preparar clases con el horario, con el botón que lleva a resolverlo.
+  function htmlFaltaHorario(eh) {
+    if (eh.motivo === 'cargando') return '<div class="cls-hor-falta cargando" role="status"><p>' + esc(eh.texto) + '</p></div>';
+    var boton = eh.motivo === 'error' ? '<button type="button" class="btn secondary" data-acc="reintentarHorario">Reintentar</button>'
+      : '<button type="button" class="btn secondary" data-acc="irHorario">' + (eh.motivo === 'sin_fechas' ? 'Ir a Grupos' : 'Ir a Mi horario') + '</button>';
+    return '<div class="cls-hor-falta" role="status"><b>' + (eh.motivo === 'sin_horario' ? 'Primero guarda tu horario' : eh.motivo === 'error' ? 'Falta tu horario' : 'Esta clase no está en tu horario') + '</b><p>' + esc(eh.texto) + '</p>' + boton + '</div>';
+  }
+  function irAMiHorario() {
+    var t = document.getElementById('tabBtnGrupos');
+    if (t) t.click();
+    setTimeout(function () { var c = document.getElementById('cardHorario'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
   }
 
   function htmlMias() {
@@ -930,10 +962,9 @@
     var b = ev.target.closest('button, a');
     if (!b || !raiz.contains(b)) return;
     if (b.hasAttribute('data-tipo')) { est.tipo = b.getAttribute('data-tipo'); est.verTodas = false; guardarBorrador(); pintar(); return; }
-    if (b.hasAttribute('data-dur')) { est.duracion = Number(b.getAttribute('data-dur')); guardarBorrador(); pintar(); return; }
     if (b.hasAttribute('data-sug')) {
       var s = sugerencias()[Number(b.getAttribute('data-sug'))];
-      if (s) { est.tema = s.t; est.duracion = s.min; est.error = ''; guardarBorrador(); pintar(); }
+      if (s) { est.tema = s.t; est.error = ''; guardarBorrador(); pintar(); }
       return;
     }
     if (b.hasAttribute('data-abrir')) { abrir(b.getAttribute('data-abrir')); return; }
@@ -947,6 +978,8 @@
     var acc = b.getAttribute('data-acc');
     if (!acc) return;
     if (acc === 'generar') generar();
+    else if (acc === 'irHorario') irAMiHorario();
+    else if (acc === 'reintentarHorario') { var hh = hor(); if (hh) hh.cargar(); }
     else if (acc === 'verTodas') { est.verTodas = true; pintar(); }
     else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('clsNotas'); if (n) n.focus(); }
     else if (acc === 'guardar') guardar();
@@ -985,7 +1018,7 @@
     var t = ev.target;
     if (t.id === 'clsMateria') { est.materia = t.value; est.unidad = 1; est.verTodas = false; est.sesionSel = ''; est.grupoH = ''; guardarBorrador(); pintar(); }
     else if (t.id === 'clsUnidad') { est.unidad = Number(t.value) || 1; est.verTodas = false; est.sesionSel = ''; guardarBorrador(); pintar(); }
-    else if (t.id === 'clsSesion') { est.sesionSel = t.value; pintar(); }
+    else if (t.id === 'clsSesion') { est.sesionSel = t.value; est.error = ''; pintar(); }
     else if (t.id === 'clsGrupoH') { est.grupoH = t.value; est.sesionSel = ''; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-grupo')) { est.pub.grupos[t.getAttribute('data-pub-grupo')] = t.checked; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-mat')) { est.pub.mat[Number(t.getAttribute('data-pub-mat'))] = t.checked; pintar(); }
