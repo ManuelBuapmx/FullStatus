@@ -20,11 +20,32 @@ function startLocalServer() {
   };
 
   // Solo se sirven los archivos de la interfaz: nada de .git, package.json, node_modules ni el resto de la carpeta.
-  const archivosPublicos = new Set([
+  const archivosFijos = [
     "index.html", "styles.css", "app.js", "actualizador.js", "FullStatus.png", "FS.png",
-    "supabase-asistencias.js", "supabase-calificaciones.js", "supabase-examenes.js"
-  ]);
+    "supabase-asistencias.js", "supabase-calificaciones.js", "supabase-examenes.js", "supabase-clases.js"
+  ];
   const carpetasPublicas = new Set(["vendor", "fonts"]);
+  // Además, los scripts, estilos e imágenes de la raíz que carga index.html (29/dic/2026: supabase-clases.js no estaba en
+  // la lista fija, el servidor lo negaba con 403 y la pestaña Clases decía «Falta cargar supabase-clases.js» en Windows).
+  // Se vuelve a leer cuando index.html cambia, porque el actualizador solo recarga la ventana si no cambió este archivo.
+  let publicosCache = { mtime: -1, set: new Set(archivosFijos) };
+  function archivosPublicos() {
+    let mtime = 0;
+    try { mtime = fs.statSync(path.join(ROOT, "index.html")).mtimeMs; } catch (e) { return publicosCache.set; }
+    if (mtime === publicosCache.mtime) return publicosCache.set;
+    const set = new Set(archivosFijos);
+    try {
+      const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+      const rx = /<(?:script|link|img)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"'?#]+)["']/gi;
+      let m;
+      while ((m = rx.exec(html))) {
+        const nombre = m[1].replace(/^\.\//, "");
+        if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|png)$/.test(nombre)) set.add(nombre);
+      }
+    } catch (e) { /* si no se puede leer, queda la lista fija */ }
+    publicosCache = { mtime, set };
+    return set;
+  }
 
   const server = http.createServer((request, response) => {
     let requestedPath;
@@ -38,7 +59,7 @@ function startLocalServer() {
     const relativePath = requestedPath === "/" ? "/index.html" : requestedPath;
     const partes = relativePath.split("/").filter(Boolean);
     const permitido = relativePath.indexOf("\0") === -1 && relativePath.indexOf("\\") === -1 && (
-      (partes.length === 1 && archivosPublicos.has(partes[0])) ||
+      (partes.length === 1 && archivosPublicos().has(partes[0])) ||
       (partes.length === 2 && carpetasPublicas.has(partes[0]) && partes[1] !== ".." && partes[1] !== ".")
     );
     const filePath = path.resolve(ROOT, "." + relativePath);
@@ -134,7 +155,9 @@ ipcMain.handle("fullstatus:actualizar-aplicar", async (event) => {
   const dif = await git(["diff", "--name-only", antes.out, despues.out]);
   const archivos = dif.out ? dif.out.split("\n") : [];
   const reinicio = archivos.some((f) => /^(electron-main\.cjs|preload\.cjs|package\.json|package-lock\.json)$/.test(f));
-  const dependencias = archivos.some((f) => /^package(-lock)?\.json$/.test(f));
+  // Las dependencias cambian solo si cambió package-lock.json (npm lo reescribe siempre que cambian); un cambio de
+  // package.json que no toca dependencias (por ejemplo, la lista de archivos del instalador) no pide «npm install».
+  const dependencias = archivos.some((f) => f === "package-lock.json");
   return { ok: true, igual: false, archivos: archivos, reinicio: reinicio, dependencias: dependencias };
 });
 ipcMain.handle("fullstatus:recargar", (event) => {

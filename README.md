@@ -21,6 +21,7 @@ cuando hay internet, sincroniza con el Excel institucional en Google Drive.
 8. No subir credenciales, tokens ni datos personales de asistencia.
 9. Mantener el idioma español de la interfaz y el estilo visual existente.
 10. No usar `confirm()`, `alert()` ni `prompt()` nativos (Electron): usar `confirmar` / `pedirTexto`.
+11. **Archivos nuevos de la interfaz (regla del 29/dic/2026):** en Windows la página se sirve desde un servidor interno (`electron-main.cjs`, `http://localhost:5173`) que solo entrega una lista de archivos de la raíz: la lista fija más los scripts, estilos e imágenes que carga `index.html` (se vuelve a leer cuando cambia `index.html`). El instalador empaca `*.js` de la raíz. Un archivo nuevo debe cargarse desde `index.html` en la raíz; las pruebas de Windows se hacen **también por ese servidor**, no solo abriendo `index.html` desde el disco (así se escapó la falla de `supabase-clases.js`).
 
 ## Plataformas y arquitectura
 
@@ -280,6 +281,12 @@ Mismo estilo que la app del alumno (FullStatus Student): **tinta violeta oscura 
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-29 23:50 (México) — Windows: la pestaña Clases decía «Falta cargar supabase-clases.js»
+- **Falla (captura del profesor en Windows):** la pestaña Clases nunca cargó en la app de Windows desde que se agregó (25/dic). El servidor interno de `electron-main.cjs` solo entrega una lista fija de archivos, `supabase-clases.js` no estaba y respondía **403**. El instalador tampoco lo empacaba (`build.files` de `package.json`). En el APK sí cargaba, porque su `www` sale de los archivos que carga `index.html`. Las pruebas abrían `index.html` desde el disco y no pasaban por el servidor: por eso no se vio.
+- **Arreglo:** `electron-main.cjs` agrega a la lista fija `supabase-clases.js` y además sirve los scripts, estilos e imágenes de la raíz que carga `index.html` (se vuelve a leer cuando cambia; sin subcarpetas). `package.json` empaca `*.js` de la raíz en lugar de la lista a mano. El actualizador ya no pide «npm install» si solo cambió `package.json`: solo si cambió `package-lock.json`.
+- **Pruebas:** el servidor real con un «electron» falso. Antes del arreglo: `supabase-clases.js` → 403 y el mismo mensaje de la captura. Después: todos los archivos que carga `index.html` → 200; `package.json`, `electron-main.cjs`, `preload.cjs`, `.git/config`, `supabase/functions/…`, `README.md`, `node_modules` y rutas con `..` → negados. La pestaña Clases, abierta por `http://localhost:5173`, carga sin errores.
+- **Para tenerlo:** con `FullStatus.bat` (doble clic: baja lo último y abre) o con el botón «⟳ Actualizar», que reinicia la app sola porque cambió `electron-main.cjs`. Si usas la versión instalada, vuelve a correr `actualizar.ps1` para compilar e instalar el nuevo instalador. El APK no cambia.
 
 ### 2026-12-29 22:10 (México) — Materias: Pedagogía borrada; Inglés y Ética archivadas (Supabase, Windows y APK)
 - **Pedido:** «Pedagogía eliminada, las otras archivadas» (respuesta a la pregunta de si se quitaban de la lista las materias que ya no da).
