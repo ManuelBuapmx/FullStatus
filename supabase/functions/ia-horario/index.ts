@@ -10,6 +10,12 @@
 //   - bloques seguidos de la misma clase (7:00–8:00 y 8:00–9:00) se unen en una sola (7:00–9:00);
 //   - clases repetidas se quitan; las que se enciman se avisan en «choques».
 // No guarda nada: el Admin muestra lo que entendió, el profesor lo corrige y lo guarda (RPC horario_guardar).
+// Versión 2 (30/dic/2026, crítica del profesor a la primera lectura real): Estadías, Proyectos, Asesorías y Tutorías ya no
+// van a «dudas» como texto libre (salían sin unir y parecía que la lectura dudaba). Vienen en «actividades», estructuradas
+// igual que las clases (bloques seguidos unidos) y con un «motivo» breve; el Admin las muestra aparte y el profesor decide si
+// las agrega (tipo «actividad»: salen en su semana, pero no en Pasar lista, Clases ni la app del alumno). «dudas» queda solo
+// para lo que de verdad no se pudo leer o está incompleto. Los mensajes al profesor ya no nombran a Gemini, salvo los de la clave y
+// el cupo gratuito (ahí sí tiene que saber que es Gemini); el aviso de privacidad del Admin sigue diciendo que va a Google Gemini.
 // A Gemini solo va la imagen o el PDF del horario, la lista de materias y grupos del profesor y sus indicaciones: nunca
 // datos de alumnos. En el plan gratis Google puede usar lo que se le manda para mejorar sus modelos.
 //
@@ -17,8 +23,9 @@
 //   {accion:"estado"} → {ok, configurada}
 //   {accion:"leer", archivo:{tipo:"image/jpeg"|"image/png"|"image/webp"|"application/pdf", datos:"<base64>"},
 //    materias:["CONTROLADORES LÓGICOS DE PROGRAMACIÓN", …], grupos:["5A", …], notas:"", latido:true}
-//   → {ok, sesiones:[{dia, inicio, fin, materia, grupo, aula, materia_texto, nueva}], dudas:[…], choques:[…], unidos, profesor,
-//      periodo, modelo}. Con latido:true la respuesta sale de inmediato y manda un espacio cada 8 s (como ia-clases).
+//   → {ok, sesiones:[{dia, inicio, fin, materia, grupo, aula, materia_texto, nueva}],
+//      actividades:[{dia, inicio, fin, nombre, grupo, aula, motivo}], dudas:[…], choques:[…], unidos, profesor, periodo, modelo}.
+//   Con latido:true la respuesta sale de inmediato y manda un espacio cada 8 s (como ia-clases).
 
 const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
   .split(",").map((m) => m.trim()).filter(Boolean);
@@ -56,23 +63,37 @@ const ESQUEMA = {
         aula: S("Salón o laboratorio tal como viene, o vacío"),
       }, required: ["dia", "inicio", "fin", "materia_texto", "materia", "grupo", "aula"] },
     },
-    dudas: { type: "ARRAY", description: "Celdas que no se pudieron leer o que no son clases (asesoría, tutoría…)", items: { type: "STRING" } },
+    actividades: {
+      type: "ARRAY", description: "Bloques del profesor que NO son clase de una materia: estadías, proyectos, asesorías, tutorías, academia, juntas",
+      items: { type: "OBJECT", properties: {
+        dia: { type: "STRING", enum: ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"] },
+        inicio: S("Hora de inicio en 24 h, HH:MM"),
+        fin: S("Hora de fin en 24 h, HH:MM"),
+        nombre: S("La actividad tal como viene: Estadías, Proyectos, Asesorías, Tutoría…"),
+        grupo: S("Grupo si lo dice, o vacío"),
+        aula: S("Lugar si lo dice, o vacío"),
+        motivo: S("Por qué no es una clase, en pocas palabras (por ejemplo «actividad complementaria, sin pase de lista»)"),
+      }, required: ["dia", "inicio", "fin", "nombre", "grupo", "aula", "motivo"] },
+    },
+    dudas: { type: "ARRAY", description: "SOLO lo que no se pudo leer o está incompleto (texto ilegible, hora o día que falta). Vacío si todo se leyó.", items: { type: "STRING" } },
   },
-  required: ["profesor", "periodo", "sesiones", "dudas"],
-  propertyOrdering: ["profesor", "periodo", "sesiones", "dudas"],
+  required: ["profesor", "periodo", "sesiones", "actividades", "dudas"],
+  propertyOrdering: ["profesor", "periodo", "sesiones", "actividades", "dudas"],
 };
 
 function sistema(materias: string[], grupos: string[], notas: string): string {
   return `Lees horarios escolares de la Universidad Tecnológica de Tecamachalco (UTTECAM, Puebla, México). Te mandan una foto, captura o PDF con el horario del profesor ${PROFESOR}.
 
-Devuelve cada bloque de clase con su día, hora de inicio, hora de fin, materia, grupo y aula.
-- Si el horario viene por bloques de una hora (7:00–8:00, 8:00–9:00), devuelve cada bloque tal cual; el programa los une.
+Separa el horario en dos listas:
+- «sesiones»: las clases de una materia (con grupo), cada bloque con su día, hora de inicio, hora de fin, materia, grupo y aula.
+- «actividades»: los bloques del profesor que no son clase de una materia (Estadías, Proyectos, Asesorías, Tutorías, Academia, juntas), con su día, horas, nombre, grupo si lo dice, aula si la dice y un «motivo» breve. Las horas libres o de comida no se incluyen en ninguna lista.
+- Si el horario viene por bloques de una hora (7:00–8:00, 8:00–9:00), devuelve cada bloque tal cual en su lista; el programa los une.
 - Horas en formato de 24 horas HH:MM: «7:00» → «07:00»; «1:00 pm» → «13:00». Si solo viene la hora de inicio de cada renglón, la hora de fin es la del renglón siguiente.
 - «materia»: copia EXACTO el nombre de esta lista que corresponde (aunque en el horario venga abreviado, sin acentos o con siglas, como «PLC» o «Contr. Lóg. Prog.»): ${materias.length ? materias.map((m) => "«" + m + "»").join(", ") : "(el profesor todavía no tiene materias registradas)"}. Si ninguna corresponde, déjalo vacío. En «materia_texto» copia lo que dice el horario.
 - «grupo»: solo grado y letra, por ejemplo «5A» (de «5° A», «IMT-5A», «5to A»).${grupos.length ? " Grupos que tiene el profesor: " + grupos.join(", ") + "." : ""}
 - «aula»: salón, laboratorio o edificio tal como viene; vacío si no dice.
 - Si el horario es de un grupo y trae clases de varios profesores, incluye SOLO las del profesor ${PROFESOR}.
-- No inventes clases ni horas. Si una celda no se lee, no la incluyas y explícalo en «dudas». Lo que no es clase de una materia (asesoría, tutoría, junta, comida) tampoco se incluye: menciónalo en «dudas».${notas ? "\n\nIndicaciones del profesor: " + notas : ""}`;
+- No inventes clases ni horas. «dudas» es SOLO para lo que no se pudo leer o está incompleto (una celda ilegible, un día o una hora que falta); no pongas ahí las actividades: van en «actividades».${notas ? "\n\nIndicaciones del profesor: " + notas : ""}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -142,21 +163,55 @@ export function mapearMateria(elegida: string, texto: string, catalogo: string[]
 }
 
 export type Sesion = { dia: number; inicio: string; fin: string; materia: string; grupo: string; aula: string; materia_texto: string; nueva: boolean };
+export type Actividad = { dia: number; inicio: string; fin: string; nombre: string; grupo: string; aula: string; motivo: string };
+// Red de seguridad: si una «clase» que no está en el catálogo se llama como actividad complementaria, va a actividades.
+const RX_ACTIVIDAD = /estadia|proyecto|asesori|tutori|academia|junta|guardia|planeacion|reunion|consejo/;
+// Une bloques seguidos (hasta 10 min de descanso) de lo mismo, el mismo día. «misma» compara dos bloques.
+function unirSeguidos<T extends { dia: number; inicio: string; fin: string; aula: string }>(lista: T[], misma: (a: T, b: T) => boolean) {
+  const unidas: T[] = [];
+  let unidos = 0;
+  for (const s of lista) {
+    const previa = [...unidas].reverse().find((u) => u.dia === s.dia);
+    const gap = previa ? minutos(s.inicio) - minutos(previa.fin) : -1;
+    if (previa && misma(previa, s) && gap >= 0 && gap <= 10 && (!previa.aula || !s.aula || claveN(previa.aula) === claveN(s.aula))) {
+      previa.fin = s.fin;
+      previa.aula = previa.aula || s.aula;
+      unidos++;
+    } else unidas.push({ ...s });
+  }
+  return { unidas, unidos };
+}
 const NOMBRE_DIA = ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
-export function acomodar(crudas: any[], catalogo: string[]) {
+export function acomodar(crudas: any[], catalogo: string[], actividadesCrudas: any[] = []) {
   const dudas: string[] = [];
   const sesiones: Sesion[] = [];
+  const actividades: Actividad[] = [];
+  const motivoTexto = (t: unknown) => String(t || "").replace(/\s+/g, " ").trim().slice(0, 160);
+  for (const a of Array.isArray(actividadesCrudas) ? actividadesCrudas.slice(0, 100) : []) {
+    if (!a || typeof a !== "object") continue;
+    const dia = diaNum(a.dia), inicio = hora(a.inicio), fin = hora(a.fin);
+    const nombre = String(a.nombre || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!dia || !inicio || !fin || minutos(fin) <= minutos(inicio) || !nombre) {
+      dudas.push("No se pudo leer bien una actividad" + (nombre ? " («" + nombre + "»)" : "") + ": falta el día o la hora.");
+      continue;
+    }
+    actividades.push({ dia, inicio, fin, nombre: nombre.toUpperCase(), grupo: a.grupo ? claveGrupo(a.grupo).slice(0, 20) : "", aula: String(a.aula || "").replace(/\s+/g, " ").trim().slice(0, 80), motivo: motivoTexto(a.motivo) });
+  }
   for (const s of Array.isArray(crudas) ? crudas.slice(0, 300) : []) {
     if (!s || typeof s !== "object") continue;
     const dia = diaNum(s.dia), inicio = hora(s.inicio), fin = hora(s.fin);
     const texto = String(s.materia_texto || s.materia || "").trim().slice(0, 120);
     if (!dia || !inicio || !fin || minutos(fin) <= minutos(inicio)) {
-      dudas.push("No se entendió el día o la hora de una clase" + (texto ? " de «" + texto + "»" : "") + " (" + [s.dia, s.inicio, s.fin].filter(Boolean).join(" ") + ").");
+      dudas.push("No se pudo leer el día o la hora de una clase" + (texto ? " de «" + texto + "»" : "") + " (" + [s.dia, s.inicio, s.fin].filter(Boolean).join(" ") + ").");
       continue;
     }
     if (!texto) { dudas.push("Una clase del " + NOMBRE_DIA[dia] + " a las " + inicio + " no dice la materia."); continue; }
     const m = mapearMateria(String(s.materia || ""), texto, catalogo);
+    if (m.nueva && RX_ACTIVIDAD.test(claveN(texto))) {
+      actividades.push({ dia, inicio, fin, nombre: texto.toUpperCase(), grupo: s.grupo ? claveGrupo(s.grupo).slice(0, 20) : "", aula: String(s.aula || "").replace(/\s+/g, " ").trim().slice(0, 80), motivo: "Actividad complementaria, no es una de tus materias." });
+      continue;
+    }
     sesiones.push({ dia, inicio, fin, materia: m.materia, nueva: m.nueva, materia_texto: texto, grupo: claveGrupo(s.grupo).slice(0, 20), aula: String(s.aula || "").replace(/\s+/g, " ").trim().slice(0, 80) });
   }
   sesiones.sort((a, b) => a.dia - b.dia || minutos(a.inicio) - minutos(b.inicio) || a.materia.localeCompare(b.materia));
@@ -166,18 +221,11 @@ export function acomodar(crudas: any[], catalogo: string[]) {
     if (!unicas.some((u) => u.dia === s.dia && u.inicio === s.inicio && u.fin === s.fin && claveN(u.materia) === claveN(s.materia) && u.grupo === s.grupo)) unicas.push(s);
   }
   // Bloques seguidos de la misma clase (hasta 10 min de descanso entre ellos) se unen.
-  const unidas: Sesion[] = [];
-  let unidos = 0;
-  for (const s of unicas) {
-    const previa = [...unidas].reverse().find((u) => u.dia === s.dia);
-    const gap = previa ? minutos(s.inicio) - minutos(previa.fin) : -1;
-    if (previa && claveN(previa.materia) === claveN(s.materia) && previa.grupo === s.grupo && gap >= 0 && gap <= 10 &&
-        (!previa.aula || !s.aula || claveN(previa.aula) === claveN(s.aula))) {
-      previa.fin = s.fin;
-      previa.aula = previa.aula || s.aula;
-      unidos++;
-    } else unidas.push({ ...s });
-  }
+  const { unidas, unidos } = unirSeguidos(unicas, (a, b) => claveN(a.materia) === claveN(b.materia) && a.grupo === b.grupo);
+  // Las actividades igual: ordenadas, sin repetidas y con sus bloques seguidos unidos (Martes 10:00–12:00, no 10–11 y 11–12).
+  actividades.sort((a, b) => a.dia - b.dia || minutos(a.inicio) - minutos(b.inicio));
+  const actUnicas = actividades.filter((a, i) => !actividades.slice(0, i).some((b) => b.dia === a.dia && b.inicio === a.inicio && b.fin === a.fin && claveN(b.nombre) === claveN(a.nombre)));
+  const act = unirSeguidos(actUnicas, (a, b) => claveN(a.nombre) === claveN(b.nombre) && a.grupo === b.grupo).unidas;
   // Clases que se enciman (el profesor no puede estar en dos lugares).
   const choques: string[] = [];
   for (let i = 0; i < unidas.length; i++) for (let j = i + 1; j < unidas.length; j++) {
@@ -186,7 +234,7 @@ export function acomodar(crudas: any[], catalogo: string[]) {
       choques.push("El " + NOMBRE_DIA[a.dia] + " se enciman " + a.materia + " " + a.grupo + " (" + a.inicio + "–" + a.fin + ") y " + b.materia + " " + b.grupo + " (" + b.inicio + "–" + b.fin + ").");
     }
   }
-  return { sesiones: unidas, dudas, choques, unidos };
+  return { sesiones: unidas, actividades: act, dudas, choques, unidos };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -195,10 +243,10 @@ function mensajeErrorGemini(status: number, cuerpo: any): string {
   const st = String(cuerpo?.error?.status || "");
   if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de Gemini no es válida. Crea otra gratis en aistudio.google.com y vuelve a pegarla en «Clases».";
   if (status === 429 || st === "RESOURCE_EXHAUSTED") return "Se acabó por ahora el cupo gratuito de Gemini. Espera un minuto (o hasta mañana si fueron muchas) y vuelve a intentar.";
-  if (status === 413 || /too large|payload/i.test(m)) return "El archivo es demasiado grande para Gemini. Usa una foto más pequeña o un PDF de una sola página.";
-  if (/mime|unsupported|inline/i.test(m)) return "Gemini no pudo abrir ese archivo. Usa una foto (JPG o PNG) o un PDF.";
-  if (status >= 500) return "Gemini está saturado en este momento. Vuelve a intentar en un minuto.";
-  return "Gemini no pudo leer el horario" + (m ? ": " + m : ".");
+  if (status === 413 || /too large|payload/i.test(m)) return "El archivo es demasiado grande. Usa una foto más pequeña o un PDF de una sola página.";
+  if (/mime|unsupported|inline/i.test(m)) return "No se pudo abrir ese archivo. Usa una foto (JPG o PNG) o un PDF.";
+  if (status >= 500) return "El servicio de lectura está saturado en este momento. Vuelve a intentar en un minuto.";
+  return "No se pudo leer el horario" + (m ? ": " + m : ".");
 }
 function leerJson(texto: string): any {
   const t = String(texto || "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
@@ -207,16 +255,16 @@ function leerJson(texto: string): any {
   if (i >= 0 && j > i) { try { return JSON.parse(t.slice(i, j + 1)); } catch (_e) { /* nada */ } }
   return null;
 }
-const FORMA_TEXTO = `\n\nResponde SOLO con un objeto JSON: {"profesor":"","periodo":"","sesiones":[{"dia":"lunes","inicio":"07:00","fin":"08:00","materia_texto":"","materia":"","grupo":"5A","aula":""}],"dudas":[]}`;
+const FORMA_TEXTO = `\n\nResponde SOLO con un objeto JSON: {"profesor":"","periodo":"","sesiones":[{"dia":"lunes","inicio":"07:00","fin":"08:00","materia_texto":"","materia":"","grupo":"5A","aula":""}],"actividades":[{"dia":"martes","inicio":"10:00","fin":"11:00","nombre":"Estadías","grupo":"","aula":"","motivo":""}],"dudas":[]}`;
 
 async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string; datos: string }) {
-  let ultimo = { status: 502, mensaje: "Gemini no respondió." };
+  let ultimo = { status: 502, mensaje: "No hubo respuesta al leer el horario. Vuelve a intentar." };
   const fin = Date.now() + LIMITE_MS;
   for (const modelo of MODELOS_GEMINI) {
     let conEsquema = true, pensarPoco = true;
     for (let intento = 0; intento < 3; intento++) {
       const resta = fin - Date.now();
-      if (resta < 10000) return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
+      if (resta < 10000) return { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
       const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 12000, temperature: 0.1 };
       if (conEsquema) generationConfig.responseSchema = ESQUEMA;
       if (pensarPoco) generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
@@ -234,9 +282,9 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
         });
       } catch (e) {
         if (e && ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError")) {
-          return { ok: false as const, status: 504, mensaje: "Gemini tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
+          return { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
         }
-        return { ok: false as const, status: 502, mensaje: "No se pudo conectar con Gemini. Revisa la conexión y vuelve a intentar." };
+        return { ok: false as const, status: 502, mensaje: "No se pudo conectar con el servicio de lectura. Revisa la conexión y vuelve a intentar." };
       }
       const datos: any = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -247,12 +295,12 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
         if (resp.status === 404 || resp.status === 429 || resp.status >= 500) break;
         return { ok: false as const, ...ultimo };
       }
-      if (datos?.promptFeedback?.blockReason) return { ok: false as const, status: 502, mensaje: "Gemini no quiso leer ese archivo. Prueba con otra foto del horario." };
+      if (datos?.promptFeedback?.blockReason) return { ok: false as const, status: 502, mensaje: "No se pudo leer ese archivo. Prueba con otra foto del horario." };
       const cand = (datos?.candidates || [])[0] || {};
       const texto = ((cand.content || {}).parts || []).filter((p: any) => p && typeof p.text === "string" && !p.thought).map((p: any) => p.text).join("");
       const r = leerJson(texto);
       if (!r || typeof r !== "object") {
-        ultimo = { status: 502, mensaje: "La respuesta de Gemini no se pudo leer. Vuelve a intentar." };
+        ultimo = { status: 502, mensaje: "La lectura llegó incompleta. Vuelve a intentar." };
         break;
       }
       return { ok: true as const, r, modelo };
@@ -332,13 +380,13 @@ Deno.serve(async (req: Request) => {
   const trabajo = (async () => {
     const r = await pedirAGemini(clave, sistema(materias, grupos, notas), { tipo, datos });
     if (!r.ok) return { error: "ia", mensaje: r.mensaje, status: r.status };
-    const a = acomodar(r.r.sesiones, materias);
+    const a = acomodar(r.r.sesiones, materias, r.r.actividades);
     const dudas = a.dudas.concat(lista(r.r.dudas, 20, 300));
-    if (!a.sesiones.length) {
-      return { error: "vacio", mensaje: "Gemini no encontró clases en ese archivo. Prueba con una foto más clara del horario completo.", dudas, status: 422 };
+    if (!a.sesiones.length && !a.actividades.length) {
+      return { error: "vacio", mensaje: "No se encontraron clases en ese archivo. Prueba con una foto más clara del horario completo.", dudas, status: 422 };
     }
     return {
-      ok: true, sesiones: a.sesiones, dudas, choques: a.choques, unidos: a.unidos,
+      ok: true, sesiones: a.sesiones, actividades: a.actividades, dudas, choques: a.choques, unidos: a.unidos,
       profesor: String(r.r.profesor || "").slice(0, 120), periodo: String(r.r.periodo || "").slice(0, 120), modelo: r.modelo,
     };
   })().catch(() => ({ error: "ia", mensaje: "No se pudo leer el horario. Vuelve a intentar.", status: 502 }));
