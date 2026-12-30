@@ -568,7 +568,10 @@
     // PRISMAL MESH (25/nov/2026): además de `materias` se lee `materia_unidades` (materia + número de unidades). Antes la lista de
     // materias salía solo de `materias`, donde hoy solo hay filas de exámenes («INGLÉS VI · Unidad 2»), y por eso no ofrecía
     // materias como Pedagogía. Si esa tabla no se puede leer, se sigue como antes.
-    var pedirUnidades = rest('materia_unidades?select=materia,nombre,unidades&order=nombre.asc').then(function (f) { return Array.isArray(f) ? f : []; }, function (e) { if (e && e.sinSesion) throw e; return []; });
+    // PRISMAL MESH (29/dic/2026): las materias archivadas (archivada_en) no se ofrecen para subir exámenes.
+    var pedirUnidades = rest('materia_unidades?select=materia,nombre,unidades,archivada_en&order=nombre.asc').then(function (f) {
+      return (Array.isArray(f) ? f : []).filter(function (m) { return !m.archivada_en; });
+    }, function (e) { if (e && e.sinSesion) throw e; return []; });
     // PRISMAL MESH (25/dic/2026): los exámenes de ciclos cerrados vienen con archivada_en (los archiva cerrar_ciclo). No se
     // mezclan con los del ciclo actual: van aparte en est.archivados (chip «Archivados» de Mis exámenes) y se pueden restaurar.
     return Promise.all([rest('materias?select=id,nombre,activa,orden,abre_en,cierra_en,solo_asignados,archivada_en,ciclo_archivo&order=orden.asc'), pedirUnidades]).then(function (r) {
@@ -595,8 +598,8 @@
     if (/ unidad [0-9]+/.test(n)) return true;   // «Materia · Unidad N» y «Materia · Unidad N · Tipo» son exámenes, no materias base
     return TIPOS_EXAMEN.some(function (t) { return t !== 'Ordinario' && n.slice(-(clave(t).length + 3)) === ' \u00b7 ' + clave(t); });
   }
-  // Materias que ofrece la lista: las MATERIAS BASE de Supabase (la misma lista que ve FullStatus Student:
-  // INGLES 1, INGLES VI, PEDAGOGIA, ETICA PROFESIONAL...), sin las «Materia · Tipo». Solo si la tabla
+  // Materias que ofrece la lista: las MATERIAS BASE de Supabase que no están archivadas (hoy CONTROLADORES LÓGICOS DE
+  // PROGRAMACIÓN y CÁLCULO DIFERENCIAL), sin las «Materia · Tipo». Solo si la tabla
   // está vacía o no se pudo leer se usan, de respaldo, las materias de inglés/Ética de los grupos.
   // Materia base de un examen: «INGLÉS VI · Unidad 2 · Remedial» → «INGLÉS VI».
   function baseDeExamen(nombre) { return String(nombre || '').replace(/\s*[\u00b7-]\s*unidad\s*[0-9]+.*$/i, '').trim(); }

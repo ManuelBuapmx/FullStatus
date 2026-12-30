@@ -191,11 +191,12 @@ Pedido del 25/dic/2026: «vamos a crear un apartado para teoría y prácticas pa
 
 ## Materias (revisar)
 
-Grupos → **«Materias»** → «Revisar materias», en Windows y en el APK. Es solo de consulta.
+Grupos → **«Materias»** → «Revisar materias», en Windows y en el APK. Es de consulta; lo único que cambia es archivar o reactivar una materia.
 
 - **Qué muestra:** cada materia con su número de unidades y cuántos grupos la llevan; al tocarla, las unidades del programa con título y fechas (lo que recibe un grupo nuevo de esa materia) y los grupos de este equipo con sus alumnos y unidades. Primero van las que tienen **programa oficial** (`PROGRAMAS_MATERIA`: PLC y Cálculo Diferencial), después las demás por nombre.
 - **De dónde sale:** Supabase `materia_unidades` (con la sesión de administrador de ☁ Alumnos; son las materias que ofrecen los exámenes y la app del alumno), los programas cargados en la app y los grupos del equipo. Sin sesión o sin internet muestra los programas y los grupos, y lo dice.
 - **Avisos (!):** una materia de un grupo que no está dada de alta en Supabase, o un número de unidades en Supabase distinto al del programa.
+- **Archivadas (desde el 29/dic/2026):** `materia_unidades.archivada_en`. Van aparte, plegadas en «Archivadas (N)», con la etiqueta «Archivada», la fecha y **«Reactivar materia»**. Las activas que están en Supabase tienen **«Archivar materia»**, que pide confirmación. Una materia archivada no se ofrece en la lista para subir exámenes (`supabase-examenes.js` la filtra) ni al grupo de prueba de la app del alumno (`_mis_materias_impl`). Sus exámenes viejos, su número de unidades y el historial no se tocan. Si una archivada la lleva un grupo de este equipo, sale el aviso (!) «Reactívala si la vas a dar». En Supabase el administrador solo puede cambiar esa columna (`grant update (archivada_en)` y la política «admin archiva materia_unidades» con `soy_admin()`); la app pide la fila de vuelta para confirmar que se guardó. Hoy están activas PLC y Cálculo Diferencial; Inglés I, VI, IX y Ética Profesional están archivadas, y Pedagogía (la materia del grupo de prueba 12F) se borró.
 - No crea grupos: los grupos del ciclo nuevo se cargan después de cerrar el ciclo (el cierre quita todos los grupos del equipo), con «Importar lista de alumnos» o «Crear un grupo manualmente».
 
 ## Sellos por clase y estaciones (PLC)
@@ -279,6 +280,13 @@ Mismo estilo que la app del alumno (FullStatus Student): **tinta violeta oscura 
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-29 22:10 (México) — Materias: Pedagogía borrada; Inglés y Ética archivadas (Supabase, Windows y APK)
+- **Pedido:** «Pedagogía eliminada, las otras archivadas» (respuesta a la pregunta de si se quitaban de la lista las materias que ya no da).
+- **Antes de tocar nada:** ninguna de las 5 tenía datos vivos (el cierre del 24/dic ya los pasó a `historico`); los exámenes de Inglés ya estaban archivados en `materias`; Pedagogía solo era la materia del grupo de prueba 12F. No se tocaron `historico` ni los exámenes.
+- **Supabase:** migración `materias_archivadas` (columna `materia_unidades.archivada_en`, `grant update (archivada_en)` a `authenticated`, política de UPDATE solo con `soy_admin()`, y `_mis_materias_impl` sin las archivadas para el grupo de prueba). Probado con transacción revertida: el administrador archiva 4, no puede cambiar otra columna, otra cuenta no cambia nada, `anon` sin permiso, y la cuenta de prueba pasa de 7 materias a 2. Después, el cambio real: Pedagogía borrada (1 fila) y 4 archivadas.
+- **App (Windows y APK):** en Grupos → Materias, las archivadas van aparte («Archivadas (N)») con «Reactivar materia», y las activas traen «Archivar materia» con confirmación. Subir examen ya no ofrece las archivadas.
+- **Pruebas:** materias archivadas, 12 OK en Windows y en celular sin errores de JavaScript (incluye reactivar, archivar con confirmación y que Supabase no deje); la lista de Subir examen ofrece solo PLC y Cálculo; las pruebas anteriores de Materias, del candado y de las acciones de examen siguen bien.
 
 ### 2026-12-29 19:10 (México) — Clases: reglas estrictas, Gemini aprende de sus errores y sigue el hilo (Supabase, Windows y APK)
 - **Pedido:** «Sé muy estricto en las reglas para Gemini y oblígalo a aprender de sus errores y no perder el hilo».

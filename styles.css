@@ -1038,3 +1038,10 @@ html.vista-celular .cls-acciones .cls-para-alu{grid-column:1 / -1;}
 .cls-lec-fila select{flex:1;min-width:0;}
 html.vista-celular .cls-lec{order:4;}
 @media (max-width:900px){ .cls-lec{order:4;} }
+
+/* PRISMAL MESH (29/dic/2026): materias archivadas en Grupos → Materias. */
+.mat-arch-cabeza{display:block;width:100%;margin-top:14px;padding:10px 0;border:0;border-top:1px solid var(--line);background:none;text-align:left;font:inherit;font-weight:600;color:var(--ink-soft);cursor:pointer;}
+.mat-arch-nota{margin:0 0 6px;}
+.mat-archivadas .mat-nombre{color:var(--ink-soft);}
+.mat-etiqueta-arch{background:#EEF0F4;color:var(--ink-soft);}
+.mat-archivar{color:#B42328;font-size:.85rem;padding:0;}

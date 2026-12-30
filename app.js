@@ -5082,15 +5082,18 @@
   //  - Los grupos de este equipo con esa materia y sus unidades.
   // Avisa si una materia de un grupo no está dada de alta en Supabase o si el número de unidades no coincide.
   // No crea grupos: eso se hace después de cerrar el ciclo (el cierre quita todos los grupos del equipo).
+  // Materias archivadas (29/dic/2026, «Pedagogía eliminada, las otras archivadas»): `materia_unidades.archivada_en`. Van aparte
+  // («Archivadas»), con «Reactivar»; las activas que están en Supabase tienen «Archivar materia». Una archivada no se ofrece
+  // para subir exámenes ni al grupo de prueba de la app del alumno; sus exámenes viejos y el historial no se tocan.
   // =========================================================
-  var materiasUI = {abierta: false, cargando: false, lista: null, error: "", ver: {}};
+  var materiasUI = {abierta: false, cargando: false, lista: null, error: "", ver: {}, verArchivadas: false, guardando: ""};
   async function cargarMaterias(){
     var api = window.FullStatusSupabase;
     materiasUI.cargando = true; materiasUI.error = ""; render();
     try{
       if(!api || !api.rest) throw new Error("Falta cargar supabase-asistencias.js.");
       if(!navigator.onLine) throw new Error("Sin conexión: se muestran solo los programas y los grupos de este equipo.");
-      var r = await api.rest("materia_unidades?select=materia,nombre,unidades&order=nombre.asc");
+      var r = await api.rest("materia_unidades?select=materia,nombre,unidades,archivada_en&order=nombre.asc");
       if(r && r.sinSesion){ materiasUI.lista = null; materiasUI.error = "sinSesion"; }
       else materiasUI.lista = Array.isArray(r) ? r : [];
     }catch(e){ materiasUI.lista = null; materiasUI.error = (e && e.message) || String(e); }
@@ -5107,6 +5110,7 @@
     (materiasUI.lista || []).forEach(function(m){
       var e = entrada(m.nombre || m.materia); if(!e) return;
       e.supa = true; e.unidades = Number(m.unidades) || null;
+      e.claveSupa = m.materia; e.archivada = !!m.archivada_en; e.archivadaEn = m.archivada_en || null;
       if(!e.programa && m.nombre) e.nombre = m.nombre;
     });
     PROGRAMAS_MATERIA.forEach(function(p){ entrada(p.materia); });
@@ -5129,8 +5133,24 @@
     var hayNube = Array.isArray(materiasUI.lista);
     var lista = materiasParaRevisar();
     if(!lista.length) return h + '<p class="empty" style="padding:6px 0;">Todavía no hay materias.</p></div>';
+    var activas = lista.filter(function(m){ return !m.archivada; }), archivadas = lista.filter(function(m){ return m.archivada; });
     h += '<div class="mat-lista">';
-    lista.forEach(function(m){
+    activas.forEach(function(m){ h += htmlMateriaItem(m, hayNube); });
+    h += '</div>';
+    if(archivadas.length){
+      h += '<button class="mat-arch-cabeza" id="btnMateriasArchivadas" aria-expanded="' + (materiasUI.verArchivadas ? 'true' : 'false') + '">' +
+           (materiasUI.verArchivadas ? '▾' : '▸') + ' Archivadas (' + archivadas.length + ')</button>';
+      if(materiasUI.verArchivadas){
+        h += '<p class="helptext mat-arch-nota">No se ofrecen para exámenes nuevos ni en la app del alumno. Sus exámenes y el historial siguen guardados.</p>';
+        h += '<div class="mat-lista mat-archivadas">';
+        archivadas.forEach(function(m){ h += htmlMateriaItem(m, hayNube); });
+        h += '</div>';
+      }
+    }
+    return h + '</div>';
+  }
+  function htmlMateriaItem(m, hayNube){
+      var h = '';
       var abierta = !!materiasUI.ver[m.clave], nProg = m.programa ? m.programa.unidades.length : 0;
       var nUn = m.programa ? nProg : (m.unidades || 0);
       var resumen = [];
@@ -5138,11 +5158,12 @@
       resumen.push(m.grupos.length ? m.grupos.length + (m.grupos.length === 1 ? ' grupo' : ' grupos') : 'sin grupos');
       var avisos = [];
       if(hayNube && !m.supa) avisos.push('No está dada de alta en Supabase: los exámenes y la app del alumno no la ofrecen.');
+      if(m.archivada && m.grupos.length) avisos.push('Está archivada y un grupo de este equipo la lleva: los exámenes y la app del alumno no la ofrecen. Reactívala si la vas a dar.');
       if(m.supa && m.programa && m.unidades && m.unidades !== nProg) avisos.push('En Supabase tiene ' + m.unidades + ' unidades y el programa tiene ' + nProg + '.');
       h += '<div class="mat-item' + (abierta ? ' abierta' : '') + '">';
       h += '<button class="mat-cabeza" data-materia-ver="' + esc(m.clave) + '" aria-expanded="' + (abierta ? 'true' : 'false') + '">' +
            '<span class="mat-nombre">' + esc(m.nombre) + '</span>' +
-           '<span class="mat-resumen">' + (m.programa ? '<span class="mat-etiqueta">Programa oficial</span>' : '') + esc(resumen.join(' · ')) + (avisos.length ? ' <span class="mat-alerta" title="Revisar">!</span>' : '') + '</span></button>';
+           '<span class="mat-resumen">' + (m.archivada ? '<span class="mat-etiqueta mat-etiqueta-arch">Archivada</span>' : '') + (m.programa ? '<span class="mat-etiqueta">Programa oficial</span>' : '') + esc(resumen.join(' · ')) + (avisos.length ? ' <span class="mat-alerta" title="Revisar">!</span>' : '') + '</span></button>';
       if(abierta){
         h += '<div class="mat-detalle">';
         if(m.programa){
@@ -5167,11 +5188,20 @@
           h += '</ul>';
         }
         if(avisos.length) h += '<div class="ia-avisos">' + avisos.map(esc).join('<br>') + '</div>';
+        if(m.supa && m.claveSupa){
+          var ocupado = materiasUI.guardando === m.claveSupa;
+          if(m.archivada){
+            var cuando = fechaHoraCorta(m.archivadaEn);
+            h += '<p class="helptext">Archivada el ' + esc(cuando) + (/\.$/.test(cuando) ? '' : '.') + '</p>';
+            h += '<div class="row"><button class="btn secondary" data-materia-archivar="' + esc(m.claveSupa) + '" data-archivar="0"' + (ocupado ? ' disabled' : '') + '>' + (ocupado ? 'Guardando…' : 'Reactivar materia') + '</button></div>';
+          } else {
+            h += '<div class="row"><button class="link-sutil mat-archivar" data-materia-archivar="' + esc(m.claveSupa) + '" data-archivar="1"' + (ocupado ? ' disabled' : '') + '>' + (ocupado ? 'Guardando…' : 'Archivar materia') + '</button></div>';
+          }
+        }
         h += '</div>';
       }
       h += '</div>';
-    });
-    return h + '</div></div>';
+      return h;
   }
   function attachMaterias(){
     function en(id, fn){ var el = document.getElementById(id); if(el) el.addEventListener("click", fn); }
@@ -5181,6 +5211,35 @@
     document.querySelectorAll("[data-materia-ver]").forEach(function(b){
       b.addEventListener("click", function(){ var k = b.getAttribute("data-materia-ver"); materiasUI.ver[k] = !materiasUI.ver[k]; render(); });
     });
+    en("btnMateriasArchivadas", function(){ materiasUI.verArchivadas = !materiasUI.verArchivadas; render(); });
+    document.querySelectorAll("[data-materia-archivar]").forEach(function(b){
+      b.addEventListener("click", function(){
+        var k = b.getAttribute("data-materia-archivar"), archivar = b.getAttribute("data-archivar") === "1";
+        var fila = (materiasUI.lista || []).find(function(m){ return m.materia === k; }), nombre = fila ? (fila.nombre || fila.materia) : k;
+        if(archivar){
+          confirmar("¿Archivar " + nombre + "? Ya no se ofrecerá para exámenes nuevos ni en la app del alumno. Sus exámenes y el historial siguen guardados y la puedes reactivar cuando quieras.",
+            function(){ archivarMateria(k, true, nombre); });
+        } else archivarMateria(k, false, nombre);
+      });
+    });
+  }
+  async function archivarMateria(k, archivar, nombre){
+    var api = window.FullStatusSupabase;
+    materiasUI.guardando = k; render();
+    try{
+      if(!api || !api.rest) throw new Error("Falta cargar supabase-asistencias.js.");
+      var r = await api.rest("materia_unidades?materia=eq." + encodeURIComponent(k) + "&select=materia", {
+        method: "PATCH", headers: {Prefer: "return=representation"}, body: {archivada_en: archivar ? new Date().toISOString() : null}
+      });
+      if(r && r.sinSesion) throw new Error("Inicia sesión en ☁ Alumnos (administrador).");
+      if(!Array.isArray(r) || !r.length) throw new Error("Supabase no dejó cambiarla (¿sesión de administrador?).");
+      showToast(archivar ? nombre + " quedó archivada." : nombre + " está activa otra vez.", 3200);
+      materiasUI.guardando = "";
+      await cargarMaterias();
+    }catch(e){
+      materiasUI.guardando = ""; render();
+      showToast("No se pudo " + (archivar ? "archivar" : "reactivar") + ": " + ((e && e.message) || e), 5000);
+    }
   }
   window.addEventListener("fullstatus-sesion-iniciada", function(){ if(materiasUI.abierta) cargarMaterias(); });
 
