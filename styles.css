@@ -1223,3 +1223,4 @@ html.vista-celular .hor-cal-fila .hor-prob{margin-left:0;}
 .hor-aviso-lista.otra .btn{margin:0;min-height:38px;padding:6px 14px;}
 .cls-hor-cal{background:var(--accent-soft);color:var(--accent-texto);border-radius:10px;padding:8px 10px;margin:-4px 0 12px;font-size:.84rem;line-height:1.45;}
 .cls-hor-cal .link-sutil{font-size:.84rem;padding:0;}
+.hor-leyendo .hor-espera{display:block;margin-top:2px;font-size:.78rem;opacity:.85;line-height:1.35;}

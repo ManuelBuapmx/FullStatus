@@ -20,6 +20,10 @@
 // escolar (foto o PDF) y devuelve sus fechas ordenadas y revisadas: días sin clase (festivos, vacaciones, suspensiones),
 // evaluaciones y otras fechas (inscripciones, entregas), más el periodo y el primer y último día de clases. Tampoco guarda
 // nada: el Admin las muestra y el profesor elige cuáles guarda en «Días sin clase» (tabla dias_sin_clase).
+// Versión 4 (30/dic/2026, primera lectura real del calendario: «La lectura tardó demasiado» a los 140 s): el calendario se
+// lee pensando lo mínimo (thinkingLevel MINIMAL; si el modelo no lo acepta, LOW y luego sin ajuste), cada modelo tiene un tope
+// (80 s el calendario, 100 s el horario) y si se pasa se prueba el siguiente modelo con el tiempo que queda, en lugar de rendirse.
+// Cada intento deja en los registros de la función qué modelo, cuánto tardó, el estado y los tokens (nunca el archivo ni el texto).
 // A Gemini solo va la imagen o el PDF del horario (o del calendario), la lista de materias y grupos del profesor y sus
 // indicaciones: nunca datos de alumnos. En el plan gratis Google puede usar lo que se le manda para mejorar sus modelos.
 //
@@ -38,6 +42,8 @@ const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemin
   .split(",").map((m) => m.trim()).filter(Boolean);
 const LIMITE_MS = Number(Deno.env.get("IA_LIMITE_MS") || 140000);
 const LATIDO_MS = Number(Deno.env.get("IA_LATIDO_MS") || 8000);
+// Márgenes del tiempo total (con 140 s: 10 s mínimo para un intento, 30 s de holgura para el siguiente modelo, 25 s para seguir).
+const MIN_INTENTO_MS = Math.min(10000, LIMITE_MS / 14), HOLGURA_MS = Math.min(30000, LIMITE_MS / 4.6), SEGUIR_MS = Math.min(25000, LIMITE_MS / 5.6);
 const MAX_BASE64 = 12_000_000;   // unos 9 MB de archivo
 const TIPOS = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const PROFESOR = Deno.env.get("PROFESOR_NOMBRE") || "José Manuel Robles González";
@@ -340,21 +346,28 @@ function leerJson(texto: string): any {
 const FORMA_TEXTO_CAL = `\n\nResponde SOLO con un objeto JSON: {"periodo":"","inicio_clases":"","fin_clases":"","fechas":[{"desde":"2027-02-01","hasta":"2027-02-01","nombre":"","tipo":"sin_clase"}],"dudas":[]}`;
 const FORMA_TEXTO = `\n\nResponde SOLO con un objeto JSON: {"profesor":"","periodo":"","sesiones":[{"dia":"lunes","inicio":"07:00","fin":"08:00","materia_texto":"","materia":"","grupo":"5A","aula":""}],"actividades":[{"dia":"martes","inicio":"10:00","fin":"11:00","nombre":"Estadías","grupo":"","aula":"","motivo":""}],"dudas":[]}`;
 
-type Pedido = { esquema: unknown; forma: string; texto: string; objeto: string };
-const PEDIDO_HORARIO: Pedido = { esquema: ESQUEMA, forma: FORMA_TEXTO, texto: "Lee este horario y devuelve sus clases.", objeto: "horario" };
-const PEDIDO_CALENDARIO: Pedido = { esquema: ESQUEMA_CAL, forma: FORMA_TEXTO_CAL, texto: "Lee este calendario escolar y devuelve sus fechas.", objeto: "calendario" };
+type Pedido = { esquema: unknown; forma: string; texto: string; objeto: string; pensar: string; topeMs: number };
+const PEDIDO_HORARIO: Pedido = { esquema: ESQUEMA, forma: FORMA_TEXTO, texto: "Lee este horario y devuelve sus clases.", objeto: "horario", pensar: "LOW", topeMs: Number(Deno.env.get("IA_TOPE_MS_HORARIO") || 100000) };
+const PEDIDO_CALENDARIO: Pedido = { esquema: ESQUEMA_CAL, forma: FORMA_TEXTO_CAL, texto: "Lee este calendario escolar y devuelve sus fechas.", objeto: "calendario", pensar: "MINIMAL", topeMs: Number(Deno.env.get("IA_TOPE_MS_CALENDARIO") || 80000) };
+// Registro de cada intento (solo datos técnicos; nada del archivo ni de lo que dice).
+function registrar(datos: Record<string, unknown>) { try { console.log(JSON.stringify({ ia: "ia-horario", ...datos })); } catch (_e) { /* nada */ } }
 
 async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string; datos: string }, pedido: Pedido = PEDIDO_HORARIO) {
   let ultimo = { status: 502, mensaje: "No hubo respuesta al leer el " + pedido.objeto + ". Vuelve a intentar." };
   const fin = Date.now() + LIMITE_MS;
-  for (const modelo of MODELOS_GEMINI) {
-    let conEsquema = true, pensarPoco = true;
+  const tarde = { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
+  for (let im = 0; im < MODELOS_GEMINI.length; im++) {
+    const modelo = MODELOS_GEMINI[im];
+    let conEsquema = true, nivel = pedido.pensar;
     for (let intento = 0; intento < 3; intento++) {
       const resta = fin - Date.now();
-      if (resta < 10000) return { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
+      if (resta < MIN_INTENTO_MS) return tarde;
+      // Tope por modelo: si no es el último y queda tiempo, no se le deja todo el tiempo a uno solo.
+      const tope = im < MODELOS_GEMINI.length - 1 && resta > pedido.topeMs + HOLGURA_MS ? pedido.topeMs : resta;
       const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 12000, temperature: 0.1 };
       if (conEsquema) generationConfig.responseSchema = pedido.esquema;
-      if (pensarPoco) generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+      if (nivel) generationConfig.thinkingConfig = { thinkingLevel: nivel };
+      const t0 = Date.now();
       let resp: Response;
       try {
         resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelo) + ":generateContent", {
@@ -365,19 +378,25 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
             contents: [{ role: "user", parts: [{ inlineData: { mimeType: archivo.tipo, data: archivo.datos } }, { text: pedido.texto }] }],
             generationConfig,
           }),
-          signal: AbortSignal.timeout(resta),
+          signal: AbortSignal.timeout(tope),
         });
       } catch (e) {
-        if (e && ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError")) {
-          return { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
+        const seAcabo = e && ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError");
+        registrar({ objeto: pedido.objeto, modelo, intento, nivel, esquema: conEsquema, ms: Date.now() - t0, error: seAcabo ? "tope" : "conexion" });
+        if (seAcabo) {
+          if (tope < resta && fin - Date.now() > SEGUIR_MS) { ultimo = tarde; break; }   // pasa al siguiente modelo
+          return tarde;
         }
         return { ok: false as const, status: 502, mensaje: "No se pudo conectar con el servicio de lectura. Revisa la conexión y vuelve a intentar." };
       }
       const datos: any = await resp.json().catch(() => ({}));
+      const uso = datos?.usageMetadata || {};
+      registrar({ objeto: pedido.objeto, modelo, intento, nivel, esquema: conEsquema, ms: Date.now() - t0, status: resp.status,
+        fin: (datos?.candidates || [])[0]?.finishReason || "", entrada: uso.promptTokenCount, salida: uso.candidatesTokenCount, pensamiento: uso.thoughtsTokenCount });
       if (!resp.ok) {
         ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos, pedido.objeto) };
         const m = String(datos?.error?.message || "");
-        if (resp.status === 400 && pensarPoco && /thinking/i.test(m)) { pensarPoco = false; continue; }
+        if (resp.status === 400 && nivel && /thinking/i.test(m)) { nivel = nivel === "MINIMAL" ? "LOW" : ""; continue; }
         if (resp.status === 400 && conEsquema && /schema|response_schema|responseSchema|propert/i.test(m)) { conEsquema = false; continue; }
         if (resp.status === 404 || resp.status === 429 || resp.status >= 500) break;
         return { ok: false as const, ...ultimo };

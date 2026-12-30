@@ -187,9 +187,26 @@
     return salida;
   }
   // La clase que toca ahora (desde 10 min antes de empezar hasta que termina).
+  // Periodo de clases: de la primera a la última fecha de las unidades de las materias del horario (programas de app.js).
+  // Antes del inicio (vacaciones) no hay «clase de ahora» y la «siguiente» es la primera del cuatrimestre.
+  function periodo() {
+    var progs = [];
+    try { if (typeof window.FullStatusProgramasMateria === 'function') progs = window.FullStatusProgramasMateria() || []; } catch (e) { progs = []; }
+    var claves = {}; clases().forEach(function (f) { claves[claveNombre(f.materia)] = true; });
+    var desde = '', hasta = '';
+    progs.forEach(function (p) {
+      if (!p || !claves[claveNombre(p.materia)]) return;
+      (p.unidades || []).forEach(function (u) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(u.desde || '') && (!desde || u.desde < desde)) desde = u.desde;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(u.hasta || '') && (!hasta || u.hasta > hasta)) hasta = u.hasta;
+      });
+    });
+    return { desde: desde, hasta: hasta };
+  }
+  function fueraDelPeriodo(iso, per) { per = per || periodo(); return (per.desde && iso < per.desde) || (per.hasta && iso > per.hasta); }
   function actual(ahora) {
     ahora = ahora || new Date();
-    if (esSinClase(isoDe(ahora))) return null;
+    if (esSinClase(isoDe(ahora)) || fueraDelPeriodo(isoDe(ahora))) return null;
     var dia = ((ahora.getDay() + 6) % 7) + 1, m = ahora.getHours() * 60 + ahora.getMinutes();
     return clases().filter(function (f) { return f.dia === dia && m >= minutos(f.inicio) - 10 && m < minutos(f.fin); })
       .sort(function (a, b) { return minutos(a.inicio) - minutos(b.inicio); })[0] || null;
@@ -197,11 +214,15 @@
   function siguiente(ahora) {
     ahora = ahora || new Date();
     if (!clases().length) return null;
+    var per = periodo(), hoyIso = isoDe(ahora), base = ahora;
+    if (per.hasta && hoyIso > per.hasta) return null;
+    if (per.desde && hoyIso < per.desde) { var p = per.desde.split('-'); base = new Date(+p[0], +p[1] - 1, +p[2]); }
     for (var k = 0; k < 15; k++) {
-      var d = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k);
+      var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + k);
       var iso = isoDe(d);
       if (esSinClase(iso)) continue;
-      var dia = ((d.getDay() + 6) % 7) + 1, m = k === 0 ? ahora.getHours() * 60 + ahora.getMinutes() : -1;
+      if (per.hasta && iso > per.hasta) return null;
+      var dia = ((d.getDay() + 6) % 7) + 1, m = k === 0 && base === ahora ? ahora.getHours() * 60 + ahora.getMinutes() : -1;
       var hoy = clases().filter(function (f) { return f.dia === dia && minutos(f.fin) > m; }).sort(function (a, b) { return minutos(a.inicio) - minutos(b.inicio); });
       if (hoy.length) return Object.assign({ fecha: iso }, hoy[0]);
     }
@@ -260,7 +281,7 @@
     }).then(function (r) {
       if (r && r.sinSesion) throw sinSesionErr();
       if (r && r.error && !r.ok) { var e = new Error(r.mensaje || 'No se pudo leer el horario.'); e.dudas = r.dudas; throw e; }
-      if (!r || !Array.isArray(r.sesiones)) throw new Error('La respuesta no llegó completa (se cortó la conexión). Vuelve a intentar.');
+      if (!r || !Array.isArray(r.sesiones)) throw new Error('La respuesta no llegó completa (se cortó la conexión). Vuelve a intentar sin cerrar la app ni apagar la pantalla.');
       est.borrador = r.sesiones.map(function (s) { return { dia: Number(s.dia) || 1, inicio: hhmm(s.inicio), fin: hhmm(s.fin), materia: s.materia || '', grupo: s.grupo || '', aula: s.aula || '', nueva: !!s.nueva, texto: s.materia_texto || '' }; });
       est.actividades = (r.actividades || []).map(function (a) { return { dia: Number(a.dia) || 1, inicio: hhmm(a.inicio), fin: hhmm(a.fin), nombre: String(a.nombre || '').trim(), grupo: a.grupo || '', aula: a.aula || '', motivo: a.motivo || '', incluir: false }; });
       est.verActividades = false;
@@ -308,6 +329,9 @@
       if (/Not Found|\(404\)|Requested function was not found/i.test(m)) m = 'La lectura del calendario todavía no está lista en Supabase.';
       if (/Acción no reconocida/.test(m)) m = 'La lectura del calendario todavía no está lista en Supabase (falta actualizar la función ia-horario).';
       est.calError = m.replace(/(Elige una foto \(JPG o PNG\) o un PDF) del horario/, '$1 del calendario').replace(/página del horario/, 'página del calendario');
+      // 30/dic/2026 (primera lectura real: se pasó de los 140 s): qué hacer en lugar de solo «vuelve a intentar».
+      if (/tardó demasiado/.test(est.calError)) est.calError = 'La lectura del calendario tardó demasiado. Si es el calendario de todo el año, toma una captura solo de los meses de este cuatrimestre (por ejemplo, enero a abril) y cárgala; también ayuda una foto derecha y con buena luz.';
+      else if (/se cortó la conexión|no llegó completa/.test(est.calError)) est.calError += ' Mientras lee, no cierres la app ni apagues la pantalla.';
       est.calDudas = (e && e.dudas) || [];
     }).then(function () { est.calLeyendo = false; pararReloj(); pintar(); });
   }
@@ -629,8 +653,8 @@
     if (a) return '<p class="hor-ahora-linea"><span class="hor-ahora">Ahora</span> ' + esc(bonito(a.materia)) + ' · ' + esc(a.grupo) + ' · ' + esc(horaBonita(a.inicio)) + '–' + esc(horaBonita(a.fin)) + (a.aula ? ' · ' + esc(a.aula) : '') + '</p>';
     var s = siguiente(new Date());
     if (!s) return '';
-    var hoy = s.fecha === isoDe(new Date());
-    return '<p class="hor-ahora-linea"><span class="hor-sig">Siguiente</span> ' + (hoy ? 'hoy' : esc(fechaCorta(s.fecha))) + ' · ' + esc(bonito(s.materia)) + ' · ' + esc(s.grupo) + ' · ' + esc(horaBonita(s.inicio)) + '–' + esc(horaBonita(s.fin)) + (s.aula ? ' · ' + esc(s.aula) : '') + '</p>';
+    var hoy = s.fecha === isoDe(new Date()), per = periodo(), antes = per.desde && isoDe(new Date()) < per.desde;
+    return '<p class="hor-ahora-linea"><span class="hor-sig">' + (antes ? 'Primera clase' : 'Siguiente') + '</span> ' + (hoy ? 'hoy' : esc(fechaCorta(s.fecha))) + ' · ' + esc(bonito(s.materia)) + ' · ' + esc(s.grupo) + ' · ' + esc(horaBonita(s.inicio)) + '–' + esc(horaBonita(s.fin)) + (s.aula ? ' · ' + esc(s.aula) : '') + '</p>';
   }
   function htmlVer() {
     var nCl = clases().length, nAct = actividadesGuardadas().length;
@@ -640,14 +664,14 @@
     if (est.error) h += '<p class="hor-error">' + esc(est.error) + ' <button type="button" class="link-sutil" data-hor="recargar">Reintentar</button></p>';
     if (!haySesion()) h += '<p class="helptext">Inicia sesión en «☁ Alumnos» para cargar o cambiar tu horario.' + (est.filas.length ? ' Mientras, se ve la copia guardada en este equipo.' : '') + '</p>';
     if (est.leyendo) {
-      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo tu horario…</b><span><span id="horSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span>' + (est.archivo ? ' · ' + esc(est.archivo) : '') + '</span></div></div>';
+      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo tu horario…</b><span><span id="horSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span>' + (est.archivo ? ' · ' + esc(est.archivo) : '') + '</span><small class="hor-espera">Puede tardar hasta 2 minutos. No cierres la app ni apagues la pantalla mientras lee.</small></div></div>';
     }
     if (est.errorLeer && !est.leyendo) {
       h += '<p class="hor-error">' + esc(est.errorLeer) + '</p>';
       if (est.dudas.length) h += '<div class="hor-dudas"><ul>' + est.dudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
     }
     if (est.calLeyendo) {
-      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo el calendario…</b><span><span id="horCalSeg">' + Math.round((Date.now() - est.calInicio) / 1000) + ' s</span>' + (est.calArchivo ? ' · ' + esc(est.calArchivo) : '') + '</span></div></div>';
+      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo el calendario…</b><span><span id="horCalSeg">' + Math.round((Date.now() - est.calInicio) / 1000) + ' s</span>' + (est.calArchivo ? ' · ' + esc(est.calArchivo) : '') + '</span><small class="hor-espera">Puede tardar hasta 2 minutos. No cierres la app ni apagues la pantalla mientras lee.</small></div></div>';
     }
     if (est.calError && !est.calLeyendo) {
       h += '<p class="hor-error hor-cal-error">' + esc(est.calError) + '</p>';
@@ -773,7 +797,7 @@
     actividades: function () { return actividadesGuardadas(); },
     deMateria: deMateria, grupos: grupos, fechas: fechas, actual: actual, siguiente: siguiente,
     sinClase: function () { return est.sinClase.slice(); },
-    claveGrupo: claveGrupo, resumenMateria: resumenMateria, calendarioCargado: calendarioCargado, textoSesion: textoSesion, fechaCorta: fechaCorta, duracionTxt: duracionTxt, horaBonita: horaBonita,
+    claveGrupo: claveGrupo, resumenMateria: resumenMateria, calendarioCargado: calendarioCargado, periodo: periodo, textoSesion: textoSesion, fechaCorta: fechaCorta, duracionTxt: duracionTxt, horaBonita: horaBonita,
     _estado: est
   };
   avisarCambio();
