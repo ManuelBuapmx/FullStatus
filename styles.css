@@ -1199,3 +1199,27 @@ html.vista-celular .hor-cal-campos{grid-template-columns:1fr 1fr;margin-left:0;}
 html.vista-celular .hor-cal-nombre{grid-column:1 / -1;}
 html.vista-celular .hor-cal-fila .hor-prob{margin-left:0;}
 @media (max-width:560px){.hor-cal-campos{grid-template-columns:1fr 1fr;margin-left:0;}.hor-cal-nombre{grid-column:1 / -1;}}
+
+/* Experiencia de uso (30/dic/2026): pasos para empezar, clase de ahora, semana plegable, Pasar lista y Clases. */
+.hor-pasos{background:var(--accent-soft);color:var(--accent-texto);border-radius:14px;padding:12px 14px;margin:8px 0 12px;}
+.hor-pasos-tit{display:block;font-size:.95rem;margin-bottom:6px;}
+.hor-pasos ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;}
+.hor-pasos li{display:flex;gap:10px;align-items:flex-start;font-size:.88rem;}
+.hor-pasos li span:last-child{display:flex;flex-direction:column;gap:1px;}
+.hor-pasos li small{font-size:.8rem;opacity:.9;line-height:1.4;}
+.hor-paso-n{flex:0 0 24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:.8rem;background:#fff;color:var(--accent-texto);border:1.5px solid currentColor;}
+.hor-pasos li.hecho .hor-paso-n{background:var(--presente);border-color:var(--presente);color:#fff;}
+.hor-pasos li.hecho b{text-decoration:none;opacity:.8;}
+.hor-pasos .hor-link{margin-top:8px;}
+.hor-ahora-linea{margin:4px 0 10px;font-size:.9rem;line-height:1.5;}
+.hor-ahora-linea .hor-ahora,.hor-ahora-linea .hor-sig{display:inline-block;margin-right:6px;vertical-align:1px;}
+.hor-sig{font-size:.66rem;background:var(--ink-soft);color:#fff;border-radius:99px;padding:1px 7px;}
+.hor-semana-det{margin:0 0 4px;}
+.hor-semana-det>summary{cursor:pointer;list-style:none;font-weight:600;font-size:.9rem;padding:6px 0;}
+.hor-semana-det>summary::-webkit-details-marker{display:none;}
+.hor-semana-det>summary span::before{content:"▸ ";color:var(--ink-soft);}
+.hor-semana-det[open]>summary span::before{content:"▾ ";}
+.hor-aviso-lista.otra{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#FFF1E3;color:#7A3E00;font-weight:500;}
+.hor-aviso-lista.otra .btn{margin:0;min-height:38px;padding:6px 14px;}
+.cls-hor-cal{background:var(--accent-soft);color:var(--accent-texto);border-radius:10px;padding:8px 10px;margin:-4px 0 12px;font-size:.84rem;line-height:1.45;}
+.cls-hor-cal .link-sutil{font-size:.84rem;padding:0;}

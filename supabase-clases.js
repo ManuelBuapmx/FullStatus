@@ -703,6 +703,8 @@
     out += '<p class="cls-nota cls-ses-res">' + esc(u.nombre || ('Unidad ' + est.unidad)) + ': ' + ses.length + (ses.length === 1 ? ' clase' : ' clases') + ' en tu horario (' + esc(duracionTxt(total)) + '), del ' + esc(fechaC(ses[0].fecha)) + ' al ' + esc(fechaC(ses[ses.length - 1].fecha)) + '.' + (elegida && elegida.aula ? ' Lugar: ' + esc(elegida.aula) + '.' : '') +
       (preparadas ? ' Preparadas: ' + preparadas + ' de ' + ses.length + '.' : '') +
       (preparadas === ses.length ? ' Ya están todas: si generas otra, queda como otra versión de la clase que elijas.' : '') + '</p>';
+    // 30/dic/2026: sin el calendario escolar, las vacaciones y festivos cuentan como sesiones.
+    if (h && h.calendarioCargado && !h.calendarioCargado()) out += '<p class="cls-hor-cal">Todavía no cargas el calendario escolar: si hay vacaciones o festivos en esta unidad, aquí cuentan como clases. <button type="button" class="link-sutil" data-acc="irHorario">Cargar calendario</button></p>';
     return out;
   }
   // Lo que falta para preparar clases con el horario, con el botón que lleva a resolverlo.

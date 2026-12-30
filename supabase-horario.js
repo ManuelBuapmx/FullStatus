@@ -24,7 +24,10 @@
    (foto o PDF) manda el archivo a ia-horario (accion «calendario»). La app muestra lo detectado: los días sin clase que
    vienen marcados (ya seleccionados y editables) y aparte, plegadas y sin marcar, las evaluaciones, las otras fechas y las
    que ya pasaron. Lo que el profesor guarda va a la tabla dias_sin_clase (Clases y Pasar lista lo usan en seguida).
-   Los días sin clase guardados se ven agrupados por periodo («lun 22 mar – vie 2 abr 2027 · Semana Santa, 12 días»). */
+   Los días sin clase guardados se ven agrupados por periodo («lun 22 mar – vie 2 abr 2027 · Semana Santa, 12 días»).
+   30/dic/2026 — experiencia de uso: la tarjeta va arriba en Grupos; mientras falte algo muestra «Para empezar el
+   cuatrimestre» (1 horario, 2 calendario escolar, 3 Clases); siempre dice la clase de ahora o la siguiente; la semana
+   se pliega («Ver mi semana»), abierta en Windows y cerrada en el celular. calendarioCargado() lo usan Clases y Grupos. */
 (function () {
   'use strict';
 
@@ -47,6 +50,7 @@
     leyendo: false, inicio: 0, errorLeer: '', notas: '', verNotas: false, archivo: '',
     guardando: false, errorGuardar: '',
     verSinClase: false, nuevoDesde: '', nuevoHasta: '', nuevoMotivo: '', guardandoDia: false,
+    verSemana: null,
     cal: null, calLeyendo: false, calInicio: 0, calArchivo: '', calError: '', calDudas: [], guardandoCal: false, calErrorGuardar: ''
   };
   var raiz = null, reloj = null;
@@ -349,6 +353,7 @@
     rest('dias_sin_clase', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: filas })
       .then(function () {
         est.cal = null; est.modo = 'ver'; est.verSinClase = true;
+        try { localStorage.setItem(CLAVE_CAL, new Date().toISOString()); } catch (e) { /* sin espacio */ }
         aviso(filas.length === 1 ? 'Se guardó 1 día sin clase.' : 'Se guardaron ' + filas.length + ' días sin clase.');
         return cargar();
       }, function (e) { est.calErrorGuardar = (e && e.message) || 'No se pudieron guardar los días sin clase.'; })
@@ -446,6 +451,15 @@
     rest('dias_sin_clase?' + filtro, { method: 'DELETE' })
       .then(function () { return cargar(); }, function (e) { aviso((e && e.message) || 'No se pudo quitar.'); });
   }
+  // ¿Ya se cargó el calendario escolar? Sí, si se guardó desde aquí o si hay más días sin clase que los 2 descansos que
+  // vienen de fábrica (también cuenta si los agregó a mano: la app ya sabe qué días no hay clase).
+  var CLAVE_CAL = 'fsCalendarioCargado_v1';
+  function calendarioCargado() {
+    if (est.sinClase.length > 2) return true;
+    try { return !!localStorage.getItem(CLAVE_CAL); } catch (e) { return false; }
+  }
+  function esCelular() { return document.documentElement.classList.contains('vista-celular') || window.innerWidth < 700; }
+  function irAClases() { var t = document.getElementById('tabBtnClases'); if (t) t.click(); }
   // Días seguidos con el mismo motivo se ven como un solo periodo.
   function agruparSinClase() {
     var grupos = [];
@@ -595,8 +609,32 @@
     if (prob) h += '<span class="hor-prob">' + esc(prob) + '</span>';
     return h + '</li>';
   }
+  // Pasos para empezar el cuatrimestre: solo mientras falte algo.
+  function htmlPasos() {
+    var conHorario = clases().length > 0, conCal = calendarioCargado();
+    if (conHorario && conCal) return '';
+    var paso = function (hecho, n, titulo, texto) {
+      return '<li class="' + (hecho ? 'hecho' : '') + '"><span class="hor-paso-n" aria-hidden="true">' + (hecho ? '✓' : n) + '</span><span><b>' + esc(titulo) + '</b><small>' + esc(texto) + '</small></span></li>';
+    };
+    return '<div class="hor-pasos"><b class="hor-pasos-tit">Para empezar el cuatrimestre</b><ol>' +
+      paso(conHorario, 1, conHorario ? 'Horario guardado' : 'Carga tu horario', conHorario ? clases().length + (clases().length === 1 ? ' clase' : ' clases') + ' a la semana.' : 'Foto o PDF: de ahí salen el grupo de Pasar lista y la fecha y duración de cada clase.') +
+      paso(conCal, 2, conCal ? 'Calendario escolar cargado' : 'Carga el calendario escolar', conCal ? est.sinClase.length + ' días sin clase.' : 'Así la app no planea clases en vacaciones ni días festivos.') +
+      paso(false, 3, 'Prepara tus clases', 'En la pestaña «Clases», cada clase sale para una sesión de tu horario.') +
+      '</ol>' + (conHorario ? '<button type="button" class="link-sutil hor-link" data-hor="irClases">Ir a Clases</button>' : '') + '</div>';
+  }
+  // La clase de ahora, o la siguiente (sin abrir la semana).
+  function htmlAhora() {
+    if (!clases().length) return '';
+    var a = actual(new Date());
+    if (a) return '<p class="hor-ahora-linea"><span class="hor-ahora">Ahora</span> ' + esc(bonito(a.materia)) + ' · ' + esc(a.grupo) + ' · ' + esc(horaBonita(a.inicio)) + '–' + esc(horaBonita(a.fin)) + (a.aula ? ' · ' + esc(a.aula) : '') + '</p>';
+    var s = siguiente(new Date());
+    if (!s) return '';
+    var hoy = s.fecha === isoDe(new Date());
+    return '<p class="hor-ahora-linea"><span class="hor-sig">Siguiente</span> ' + (hoy ? 'hoy' : esc(fechaCorta(s.fecha))) + ' · ' + esc(bonito(s.materia)) + ' · ' + esc(s.grupo) + ' · ' + esc(horaBonita(s.inicio)) + '–' + esc(horaBonita(s.fin)) + (s.aula ? ' · ' + esc(s.aula) : '') + '</p>';
+  }
   function htmlVer() {
-    var h = '<h2>Mi horario' + (est.filas.length ? ' <span class="hor-cuenta">' + est.filas.length + (est.filas.length === 1 ? ' clase' : ' clases') + ' a la semana</span>' : '') + '</h2>';
+    var nCl = clases().length, nAct = actividadesGuardadas().length;
+    var h = '<h2>Mi horario' + (nCl ? ' <span class="hor-cuenta">' + nCl + (nCl === 1 ? ' clase' : ' clases') + ' a la semana' + (nAct ? ' + ' + nAct + (nAct === 1 ? ' actividad' : ' actividades') : '') + '</span>' : '') + '</h2>';
     if (!listo()) return h + '<p class="empty">Falta cargar supabase-asistencias.js.</p>';
     if (est.sinTabla) h += '<p class="hor-error">El horario todavía no está listo en Supabase: falta aplicar el cambio de la base de datos.</p>';
     if (est.error) h += '<p class="hor-error">' + esc(est.error) + ' <button type="button" class="link-sutil" data-hor="recargar">Reintentar</button></p>';
@@ -615,9 +653,13 @@
       h += '<p class="hor-error hor-cal-error">' + esc(est.calError) + '</p>';
       if (est.calDudas.length) h += '<div class="hor-dudas"><ul>' + est.calDudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
     }
+    var pasos = haySesion() && !est.leyendo && !est.calLeyendo ? htmlPasos() : '';
+    h += pasos;
     if (est.filas.length) {
-      h += htmlSemana() + htmlTotales();
-    } else if (!est.leyendo) {
+      var abierta = est.verSemana === null ? !esCelular() : est.verSemana;
+      h += htmlAhora();
+      h += '<details class="hor-semana-det"' + (abierta ? ' open' : '') + '><summary><span>Ver mi semana</span></summary>' + htmlSemana() + htmlTotales() + '</details>';
+    } else if (!est.leyendo && !pasos) {
       h += '<p class="helptext hor-intro">Toma una foto o una captura de tu horario (o elige el PDF de la universidad). La app lo lee, lo acomoda por día y hora, y tú lo revisas antes de guardarlo. Con él, Pasar lista abre el grupo que te toca y Clases sabe la fecha y la duración de cada sesión. Carga también el calendario escolar para que la app sepa qué días no hay clases.</p>';
     }
     if (haySesion()) {
@@ -670,6 +712,7 @@
     else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('horNotas'); if (n) n.focus(); }
     else if (acc === 'borrar') borrarHorario();
     else if (acc === 'recargar') cargar();
+    else if (acc === 'irClases') irAClases();
   }
   function alEscribir(ev) {
     var t = ev.target, i = t.getAttribute('data-i'), campo = t.getAttribute('data-hor-campo');
@@ -705,6 +748,7 @@
       el.addEventListener('toggle', function (ev) {
         if (!ev.target || !ev.target.classList) return;
         if (ev.target.classList.contains('hor-cal-otras')) { if (est.cal) est.cal.verOtras = ev.target.open; }
+        else if (ev.target.classList.contains('hor-semana-det')) est.verSemana = ev.target.open;
         else if (ev.target.classList.contains('hor-act')) est.verActividades = ev.target.open;
       }, true);
       el.addEventListener('click', alClic);
@@ -729,7 +773,7 @@
     actividades: function () { return actividadesGuardadas(); },
     deMateria: deMateria, grupos: grupos, fechas: fechas, actual: actual, siguiente: siguiente,
     sinClase: function () { return est.sinClase.slice(); },
-    claveGrupo: claveGrupo, resumenMateria: resumenMateria, textoSesion: textoSesion, fechaCorta: fechaCorta, duracionTxt: duracionTxt, horaBonita: horaBonita,
+    claveGrupo: claveGrupo, resumenMateria: resumenMateria, calendarioCargado: calendarioCargado, textoSesion: textoSesion, fechaCorta: fechaCorta, duracionTxt: duracionTxt, horaBonita: horaBonita,
     _estado: est
   };
   avisarCambio();

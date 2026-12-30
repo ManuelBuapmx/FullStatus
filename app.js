@@ -708,6 +708,7 @@
   // Cambiar de grupo es solo navegación: se guarda la selección pero NO se marca «cambios pendientes».
   function cambiarGrupoActivo(id){
     if(!id || id === state.grupoActivoId) return;
+    avisoHorario = null;   // el «se abrió su lista» solo vale para el cambio automático
     state.grupoActivoId = id;
     pasarIndex = null;
     pasarViewMode = "card";
@@ -719,6 +720,11 @@
     saveState(false);
     render();
   }
+  // «Abrir su lista» (Pasar lista, clase de ahora en otro grupo).
+  document.addEventListener("click", function(ev){
+    var b = ev.target && ev.target.closest ? ev.target.closest("[data-hor-abrir-grupo]") : null;
+    if(b) cambiarGrupoActivo(b.getAttribute("data-hor-abrir-grupo"));
+  });
   (function(){
     var sel = document.getElementById("selGrupoGlobal");
     if(sel) sel.addEventListener("change", function(){ cambiarGrupoActivo(sel.value); });
@@ -752,6 +758,9 @@
 
     html += htmlAvisosCiclo();   // ciclo recién cerrado / este equipo tiene grupos de un ciclo ya cerrado
     html += htmlRevisionGrupo();  // alumnos de este grupo en Supabase que no están en la lista, sin acceso a su examen…
+    // PRISMAL MESH (30/dic/2026): «Mi horario» va primero. Es del profesor (no del grupo elegido) y antes quedaba hasta abajo,
+    // después de la lista completa de alumnos (a más de tres pantallas): no se encontraba el calendario escolar.
+    html += '<div class="card hor-card" id="cardHorario"></div>';
     // (La sincronización con el celular y el Excel de Drive se ven y se usan desde el encabezado.)
     // APK de Admin: Google no permite su inicio de sesión dentro de la app, así que el Excel de Drive se maneja desde
     // Windows; aquí los grupos llegan (y regresan) por la sincronización entre equipos.
@@ -859,7 +868,6 @@
       html += '<button class="btn secondary" id="btnAgregarVarios">Agregar todos</button>';
       html += "</div>";
     }
-    html += '<div class="card hor-card" id="cardHorario"></div>';
     html += htmlMaterias();
     html += htmlCicloEscolar();
     return html;
@@ -996,6 +1004,23 @@
     saveState(false);
     avisoHorario = {grupoId: g.id, marca: marca, texto: "Te toca " + g.nombre + " · " + (bonitoMateria(s.materia)) + " de " + H.horaBonita(s.inicio) + " a " + H.horaBonita(s.fin) + (s.aula ? " (" + s.aula + ")" : "") + ": se abrió su lista."};
   }
+  // PRISMAL MESH (30/dic/2026): en Pasar lista, la clase de ahora se ve siempre (antes el aviso salía una sola vez). Si el
+  // profesor está en otro grupo, se ofrece volver al que le toca con un botón; no se cambia solo otra vez.
+  function htmlClaseDeAhora(g){
+    var H = window.FullStatusHorario;
+    if(!H || pasarFecha !== todayISO()) return "";
+    var s = H.actual(new Date());
+    if(!s){ avisoHorario = null; return ""; }
+    var marca = todayISO() + "|" + s.dia + "|" + s.inicio + "|" + s.grupo;
+    var gAhora = grupoDeSesionHorario(s);
+    if(!gAhora) return "";
+    var cuando = bonitoMateria(s.materia) + " de " + H.horaBonita(s.inicio) + " a " + H.horaBonita(s.fin) + (s.aula ? " (" + s.aula + ")" : "");
+    if(gAhora.id === g.id){
+      if(avisoHorario && avisoHorario.grupoId === g.id && avisoHorario.marca === marca) return '<p class="hor-aviso-lista">' + esc(avisoHorario.texto) + '</p>';
+      return '<p class="hor-aviso-lista">Clase de ahora: ' + esc(cuando) + '.</p>';
+    }
+    return '<div class="hor-aviso-lista otra"><span>Ahora te toca <b>' + esc(gAhora.nombre) + '</b> · ' + esc(cuando) + '.</span><button type="button" class="btn secondary" data-hor-abrir-grupo="' + esc(gAhora.id) + '">Abrir su lista</button></div>';
+  }
   function bonitoMateria(t){
     var chicas = {de:1, del:1, la:1, las:1, los:1, el:1, y:1, e:1, en:1, a:1};
     return String(t || "").toLowerCase().split(/\s+/).map(function(p, i){
@@ -1017,11 +1042,7 @@
     }
 
     var html = '<div class="card">';
-    if(avisoHorario && avisoHorario.grupoId === g.id && pasarFecha === todayISO()){
-      var sAhora = window.FullStatusHorario && window.FullStatusHorario.actual(new Date());
-      if(sAhora && avisoHorario.marca === todayISO() + "|" + sAhora.dia + "|" + sAhora.inicio + "|" + sAhora.grupo) html += '<p class="hor-aviso-lista">' + esc(avisoHorario.texto) + '</p>';
-      else avisoHorario = null;
-    }
+    html += htmlClaseDeAhora(g);
     html += '<div class="row" style="justify-content:space-between;">';
     html += '<div class="field" style="margin-bottom:0;"><label for="inputFechaLista">Fecha</label><input type="date" id="inputFechaLista" value="'+pasarFecha+'"></div>';
     var conSellos = sellosActivos(g);
