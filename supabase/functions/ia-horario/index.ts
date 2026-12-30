@@ -16,8 +16,12 @@
 // las agrega (tipo «actividad»: salen en su semana, pero no en Pasar lista, Clases ni la app del alumno). «dudas» queda solo
 // para lo que de verdad no se pudo leer o está incompleto. Los mensajes al profesor ya no nombran a Gemini, salvo los de la clave y
 // el cupo gratuito (ahí sí tiene que saber que es Gemini); el aviso de privacidad del Admin sigue diciendo que va a Google Gemini.
-// A Gemini solo va la imagen o el PDF del horario, la lista de materias y grupos del profesor y sus indicaciones: nunca
-// datos de alumnos. En el plan gratis Google puede usar lo que se le manda para mejorar sus modelos.
+// Versión 3 (30/dic/2026, «agrega cargar calendario escolar para leerlo con IA»): accion «calendario». Lee el calendario
+// escolar (foto o PDF) y devuelve sus fechas ordenadas y revisadas: días sin clase (festivos, vacaciones, suspensiones),
+// evaluaciones y otras fechas (inscripciones, entregas), más el periodo y el primer y último día de clases. Tampoco guarda
+// nada: el Admin las muestra y el profesor elige cuáles guarda en «Días sin clase» (tabla dias_sin_clase).
+// A Gemini solo va la imagen o el PDF del horario (o del calendario), la lista de materias y grupos del profesor y sus
+// indicaciones: nunca datos de alumnos. En el plan gratis Google puede usar lo que se le manda para mejorar sus modelos.
 //
 // POST (JSON) con la sesión del administrador:
 //   {accion:"estado"} → {ok, configurada}
@@ -26,6 +30,9 @@
 //   → {ok, sesiones:[{dia, inicio, fin, materia, grupo, aula, materia_texto, nueva}],
 //      actividades:[{dia, inicio, fin, nombre, grupo, aula, motivo}], dudas:[…], choques:[…], unidos, profesor, periodo, modelo}.
 //   Con latido:true la respuesta sale de inmediato y manda un espacio cada 8 s (como ia-clases).
+//   {accion:"calendario", archivo:{…igual…}, notas:"", latido:true}
+//   → {ok, periodo, inicio_clases, fin_clases, hoy, fechas:[{desde, hasta, nombre, tipo:"sin_clase"|"evaluacion"|"otro", dias, pasada}],
+//      dudas:[…], modelo}
 
 const MODELOS_GEMINI = (Deno.env.get("GEMINI_MODELO") || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.5-flash-lite")
   .split(",").map((m) => m.trim()).filter(Boolean);
@@ -94,6 +101,39 @@ Separa el horario en dos listas:
 - «aula»: salón, laboratorio o edificio tal como viene; vacío si no dice.
 - Si el horario es de un grupo y trae clases de varios profesores, incluye SOLO las del profesor ${PROFESOR}.
 - No inventes clases ni horas. «dudas» es SOLO para lo que no se pudo leer o está incompleto (una celda ilegible, un día o una hora que falta); no pongas ahí las actividades: van en «actividades».${notas ? "\n\nIndicaciones del profesor: " + notas : ""}`;
+}
+
+const ESQUEMA_CAL = {
+  type: "OBJECT",
+  properties: {
+    periodo: S("Periodo o cuatrimestre que cubre el calendario (por ejemplo «Enero–Abril 2027»), o vacío"),
+    inicio_clases: S("Primer día de clases del periodo en AAAA-MM-DD, o vacío si no lo dice"),
+    fin_clases: S("Último día de clases del periodo en AAAA-MM-DD, o vacío si no lo dice"),
+    fechas: {
+      type: "ARRAY", description: "Cada día o periodo marcado en el calendario",
+      items: { type: "OBJECT", properties: {
+        desde: S("Primer día en AAAA-MM-DD"),
+        hasta: S("Último día en AAAA-MM-DD (igual a «desde» si es un solo día)"),
+        nombre: S("Lo que dice el calendario, por ejemplo «Natalicio de Benito Juárez» o «Vacaciones de Semana Santa»"),
+        tipo: { type: "STRING", enum: ["sin_clase", "evaluacion", "otro"] },
+      }, required: ["desde", "hasta", "nombre", "tipo"] },
+    },
+    dudas: { type: "ARRAY", description: "SOLO lo que no se pudo leer o está incompleto. Vacío si todo se leyó.", items: { type: "STRING" } },
+  },
+  required: ["periodo", "inicio_clases", "fin_clases", "fechas", "dudas"],
+  propertyOrdering: ["periodo", "inicio_clases", "fin_clases", "fechas", "dudas"],
+};
+function sistemaCal(hoy: string, notas: string): string {
+  return `Lees calendarios escolares de la Universidad Tecnológica de Tecamachalco (UTTECAM, Puebla, México). Te mandan una foto, captura o PDF del calendario escolar. Hoy es ${hoy}.
+
+Devuelve cada día o periodo marcado en el calendario, con su primer día («desde»), su último día («hasta»; igual a «desde» si es un solo día), su nombre tal como viene y su tipo:
+- «sin_clase»: ese día no hay clases (día festivo o inhábil, vacaciones, suspensión de labores, puente, periodo entre cuatrimestres).
+- «evaluacion»: evaluaciones, exámenes, ordinarios, remediales o extraordinarios.
+- «otro»: lo demás (inscripciones, reinscripciones, entrega de calificaciones, juntas, eventos, ceremonias), cuando sí hay clases.
+- Si el calendario usa colores o símbolos, sigue su leyenda: lo que la leyenda dice que no tiene clases es «sin_clase».
+- Fechas en AAAA-MM-DD. Si una fecha no trae año, usa el del periodo del calendario (fíjate que enero a abril de un cuatrimestre que empieza en enero son del mismo año).
+- «inicio_clases» y «fin_clases»: el primer y el último día de clases del periodo, si el calendario los dice.
+- No inventes fechas. «dudas» es SOLO para lo que no se pudo leer (una fecha borrosa, un mes que no se ve).${notas ? "\n\nIndicaciones del profesor: " + notas : ""}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -237,8 +277,50 @@ export function acomodar(crudas: any[], catalogo: string[], actividadesCrudas: a
   return { sesiones: unidas, actividades: act, dudas, choques, unidos };
 }
 
+// Calendario: fechas en un solo formato, rangos al derecho, sin repetidas y ordenadas.
+export function fechaISO(v: unknown): string {
+  const t = String(v ?? "").trim();
+  let a = 0, m = 0, d = 0, x: RegExpExecArray | null;
+  if ((x = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t))) { a = +x[1]; m = +x[2]; d = +x[3]; }
+  else if ((x = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/.exec(t))) { d = +x[1]; m = +x[2]; a = +x[3]; }
+  else return "";
+  const f = new Date(Date.UTC(a, m - 1, d));
+  if (f.getUTCFullYear() !== a || f.getUTCMonth() !== m - 1 || f.getUTCDate() !== d || a < 2000 || a > 2100) return "";
+  return f.toISOString().slice(0, 10);
+}
+const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+export type FechaCal = { desde: string; hasta: string; nombre: string; tipo: "sin_clase" | "evaluacion" | "otro"; dias: number; pasada: boolean };
+export function acomodarCalendario(r: any, hoy: string) {
+  const dudas: string[] = [];
+  const fechas: FechaCal[] = [];
+  for (const f of Array.isArray(r?.fechas) ? r.fechas.slice(0, 200) : []) {
+    if (!f || typeof f !== "object") continue;
+    const nombre = String(f.nombre || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    let desde = fechaISO(f.desde), hasta = fechaISO(f.hasta) || desde;
+    if (!desde && hasta) desde = hasta;
+    if (!desde) { dudas.push("No se pudo leer la fecha" + (nombre ? " de «" + nombre + "»" : "") + "."); continue; }
+    if (hasta < desde) { const t = desde; desde = hasta; hasta = t; }
+    const dias = diasEntre(desde, hasta) + 1;
+    if (dias > 120) { dudas.push("«" + (nombre || "Una fecha") + "» abarca " + dias + " días (" + desde + " a " + hasta + "): revísalo en el calendario."); continue; }
+    const tipo = f.tipo === "sin_clase" || f.tipo === "evaluacion" ? f.tipo : "otro";
+    if (fechas.some((x) => x.desde === desde && x.hasta === hasta && claveN(x.nombre) === claveN(nombre))) continue;
+    fechas.push({ desde, hasta, nombre: nombre || (tipo === "sin_clase" ? "Día sin clase" : "Fecha del calendario"), tipo, dias, pasada: hasta < hoy });
+  }
+  fechas.sort((a, b) => a.desde.localeCompare(b.desde) || a.hasta.localeCompare(b.hasta));
+  return {
+    fechas, dudas,
+    periodo: String(r?.periodo || "").replace(/\s+/g, " ").trim().slice(0, 120),
+    inicio_clases: fechaISO(r?.inicio_clases), fin_clases: fechaISO(r?.fin_clases),
+  };
+}
+// Hoy en México (el calendario marca como «pasadas» las fechas que ya terminaron).
+export function hoyMexico(ahora = new Date()): string {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).format(ahora); }
+  catch (_e) { return new Date(ahora.getTime() - 6 * 3600000).toISOString().slice(0, 10); }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
-function mensajeErrorGemini(status: number, cuerpo: any): string {
+function mensajeErrorGemini(status: number, cuerpo: any, objeto = "horario"): string {
   const m = String(cuerpo?.error?.message || "");
   const st = String(cuerpo?.error?.status || "");
   if (/api key|API_KEY/i.test(m) || status === 401 || status === 403) return "La clave de Gemini no es válida. Crea otra gratis en aistudio.google.com y vuelve a pegarla en «Clases».";
@@ -246,7 +328,7 @@ function mensajeErrorGemini(status: number, cuerpo: any): string {
   if (status === 413 || /too large|payload/i.test(m)) return "El archivo es demasiado grande. Usa una foto más pequeña o un PDF de una sola página.";
   if (/mime|unsupported|inline/i.test(m)) return "No se pudo abrir ese archivo. Usa una foto (JPG o PNG) o un PDF.";
   if (status >= 500) return "El servicio de lectura está saturado en este momento. Vuelve a intentar en un minuto.";
-  return "No se pudo leer el horario" + (m ? ": " + m : ".");
+  return "No se pudo leer el " + objeto + (m ? ": " + m : ".");
 }
 function leerJson(texto: string): any {
   const t = String(texto || "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
@@ -255,10 +337,15 @@ function leerJson(texto: string): any {
   if (i >= 0 && j > i) { try { return JSON.parse(t.slice(i, j + 1)); } catch (_e) { /* nada */ } }
   return null;
 }
+const FORMA_TEXTO_CAL = `\n\nResponde SOLO con un objeto JSON: {"periodo":"","inicio_clases":"","fin_clases":"","fechas":[{"desde":"2027-02-01","hasta":"2027-02-01","nombre":"","tipo":"sin_clase"}],"dudas":[]}`;
 const FORMA_TEXTO = `\n\nResponde SOLO con un objeto JSON: {"profesor":"","periodo":"","sesiones":[{"dia":"lunes","inicio":"07:00","fin":"08:00","materia_texto":"","materia":"","grupo":"5A","aula":""}],"actividades":[{"dia":"martes","inicio":"10:00","fin":"11:00","nombre":"Estadías","grupo":"","aula":"","motivo":""}],"dudas":[]}`;
 
-async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string; datos: string }) {
-  let ultimo = { status: 502, mensaje: "No hubo respuesta al leer el horario. Vuelve a intentar." };
+type Pedido = { esquema: unknown; forma: string; texto: string; objeto: string };
+const PEDIDO_HORARIO: Pedido = { esquema: ESQUEMA, forma: FORMA_TEXTO, texto: "Lee este horario y devuelve sus clases.", objeto: "horario" };
+const PEDIDO_CALENDARIO: Pedido = { esquema: ESQUEMA_CAL, forma: FORMA_TEXTO_CAL, texto: "Lee este calendario escolar y devuelve sus fechas.", objeto: "calendario" };
+
+async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string; datos: string }, pedido: Pedido = PEDIDO_HORARIO) {
+  let ultimo = { status: 502, mensaje: "No hubo respuesta al leer el " + pedido.objeto + ". Vuelve a intentar." };
   const fin = Date.now() + LIMITE_MS;
   for (const modelo of MODELOS_GEMINI) {
     let conEsquema = true, pensarPoco = true;
@@ -266,7 +353,7 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
       const resta = fin - Date.now();
       if (resta < 10000) return { ok: false as const, status: 504, mensaje: "La lectura tardó demasiado. Vuelve a intentar con una foto más clara o más pequeña." };
       const generationConfig: Record<string, unknown> = { responseMimeType: "application/json", maxOutputTokens: 12000, temperature: 0.1 };
-      if (conEsquema) generationConfig.responseSchema = ESQUEMA;
+      if (conEsquema) generationConfig.responseSchema = pedido.esquema;
       if (pensarPoco) generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
       let resp: Response;
       try {
@@ -274,8 +361,8 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
           method: "POST",
           headers: { "x-goog-api-key": clave, "content-type": "application/json" },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sis + (conEsquema ? "" : FORMA_TEXTO) }] },
-            contents: [{ role: "user", parts: [{ inlineData: { mimeType: archivo.tipo, data: archivo.datos } }, { text: "Lee este horario y devuelve sus clases." }] }],
+            systemInstruction: { parts: [{ text: sis + (conEsquema ? "" : pedido.forma) }] },
+            contents: [{ role: "user", parts: [{ inlineData: { mimeType: archivo.tipo, data: archivo.datos } }, { text: pedido.texto }] }],
             generationConfig,
           }),
           signal: AbortSignal.timeout(resta),
@@ -288,14 +375,14 @@ async function pedirAGemini(clave: string, sis: string, archivo: { tipo: string;
       }
       const datos: any = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos) };
+        ultimo = { status: resp.status, mensaje: mensajeErrorGemini(resp.status, datos, pedido.objeto) };
         const m = String(datos?.error?.message || "");
         if (resp.status === 400 && pensarPoco && /thinking/i.test(m)) { pensarPoco = false; continue; }
         if (resp.status === 400 && conEsquema && /schema|response_schema|responseSchema|propert/i.test(m)) { conEsquema = false; continue; }
         if (resp.status === 404 || resp.status === 429 || resp.status >= 500) break;
         return { ok: false as const, ...ultimo };
       }
-      if (datos?.promptFeedback?.blockReason) return { ok: false as const, status: 502, mensaje: "No se pudo leer ese archivo. Prueba con otra foto del horario." };
+      if (datos?.promptFeedback?.blockReason) return { ok: false as const, status: 502, mensaje: "No se pudo leer ese archivo. Prueba con otra foto del " + pedido.objeto + "." };
       const cand = (datos?.candidates || [])[0] || {};
       const texto = ((cand.content || {}).parts || []).filter((p: any) => p && typeof p.text === "string" && !p.thought).map((p: any) => p.text).join("");
       const r = leerJson(texto);
@@ -364,20 +451,30 @@ Deno.serve(async (req: Request) => {
   const accion = String(cuerpo?.accion || "leer");
   const clave = await buscarClave(url);
   if (accion === "estado") return json({ ok: true, configurada: !!clave });
-  if (accion !== "leer") return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);
+  if (accion !== "leer" && accion !== "calendario") return json({ error: "entrada", mensaje: "Acción no reconocida." }, 400);
+  const esCal = accion === "calendario";
   if (!clave) return json({ error: "falta_clave", mensaje: "Falta conectar Gemini: pega tu clave gratuita en la pestaña «Clases»." }, 503);
 
   const tipo = String(cuerpo?.archivo?.tipo || "").toLowerCase();
   const datos = String(cuerpo?.archivo?.datos || "").replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
-  if (!TIPOS.includes(tipo)) return json({ error: "entrada", mensaje: "Carga una foto (JPG, PNG o WEBP) o un PDF del horario." }, 400);
+  if (!TIPOS.includes(tipo)) return json({ error: "entrada", mensaje: "Carga una foto (JPG, PNG o WEBP) o un PDF del " + (esCal ? "calendario" : "horario") + "." }, 400);
   if (!datos || !/^[A-Za-z0-9+/]+=*$/.test(datos)) return json({ error: "entrada", mensaje: "El archivo llegó vacío o dañado. Vuelve a elegirlo." }, 400);
-  if (datos.length > MAX_BASE64) return json({ error: "entrada", mensaje: "El archivo es demasiado grande (máximo unos 9 MB). Usa una foto más pequeña o solo la página del horario." }, 400);
+  if (datos.length > MAX_BASE64) return json({ error: "entrada", mensaje: "El archivo es demasiado grande (máximo unos 9 MB). Usa una foto más pequeña o solo la página del " + (esCal ? "calendario" : "horario") + "." }, 400);
   const lista = (v: unknown, max: number, largo: number) => (Array.isArray(v) ? v : []).map((x) => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, largo)).filter(Boolean).slice(0, max);
   const materias = Array.from(new Set(lista(cuerpo?.materias, 30, 120)));
   const grupos = Array.from(new Set(lista(cuerpo?.grupos, 40, 20).map(claveGrupo)));
   const notas = String(cuerpo?.notas || "").trim().slice(0, 600);
 
-  const trabajo = (async () => {
+  const trabajoCal = async () => {
+    const hoy = hoyMexico();
+    const r = await pedirAGemini(clave, sistemaCal(hoy, notas), { tipo, datos }, PEDIDO_CALENDARIO);
+    if (!r.ok) return { error: "ia", mensaje: r.mensaje, status: r.status };
+    const a = acomodarCalendario(r.r, hoy);
+    const dudas = a.dudas.concat(lista(r.r.dudas, 20, 300));
+    if (!a.fechas.length) return { error: "vacio", mensaje: "No se encontraron fechas en ese archivo. Prueba con una foto más clara del calendario completo.", dudas, status: 422 };
+    return { ok: true, periodo: a.periodo, inicio_clases: a.inicio_clases, fin_clases: a.fin_clases, hoy, fechas: a.fechas, dudas, modelo: r.modelo };
+  };
+  const trabajo = (esCal ? trabajoCal() : (async () => {
     const r = await pedirAGemini(clave, sistema(materias, grupos, notas), { tipo, datos });
     if (!r.ok) return { error: "ia", mensaje: r.mensaje, status: r.status };
     const a = acomodar(r.r.sesiones, materias, r.r.actividades);
@@ -389,7 +486,7 @@ Deno.serve(async (req: Request) => {
       ok: true, sesiones: a.sesiones, actividades: a.actividades, dudas, choques: a.choques, unidos: a.unidos,
       profesor: String(r.r.profesor || "").slice(0, 120), periodo: String(r.r.periodo || "").slice(0, 120), modelo: r.modelo,
     };
-  })().catch(() => ({ error: "ia", mensaje: "No se pudo leer el horario. Vuelve a intentar.", status: 502 }));
+  })()).catch(() => ({ error: "ia", mensaje: "No se pudo leer el " + (esCal ? "calendario" : "horario") + ". Vuelve a intentar.", status: 502 }));
   if (cuerpo?.latido === true) return conLatido(trabajo);
   const res = await trabajo as any;
   return res.ok ? json(res) : json({ error: res.error, mensaje: res.mensaje, dudas: res.dudas || [] }, res.status || 502);

@@ -19,7 +19,12 @@
    window.FullStatusHorario = { montarTarjeta(el), cargar(), sesiones(), deMateria(materia, grupo), grupos(materia),
      fechas(materia, grupo, desde, hasta), actual(fecha), siguiente(fecha), sinClase(), claveGrupo(t), resumenMateria(materia),
      textoSesion(s) }
-   Cuando cambia el horario se dispara el evento «fullstatus:horario» en window. */
+   Cuando cambia el horario se dispara el evento «fullstatus:horario» en window.
+   30/dic/2026 — «agrega cargar calendario escolar para leerlo con IA»: en «Días sin clase», «Cargar calendario escolar»
+   (foto o PDF) manda el archivo a ia-horario (accion «calendario»). La app muestra lo detectado: los días sin clase que
+   vienen marcados (ya seleccionados y editables) y aparte, plegadas y sin marcar, las evaluaciones, las otras fechas y las
+   que ya pasaron. Lo que el profesor guarda va a la tabla dias_sin_clase (Clases y Pasar lista lo usan en seguida).
+   Los días sin clase guardados se ven agrupados por periodo («lun 22 mar – vie 2 abr 2027 · Semana Santa, 12 días»). */
 (function () {
   'use strict';
 
@@ -41,7 +46,8 @@
     modo: 'ver', borrador: null, actividades: [], verActividades: false, desdeGemini: false, dudas: [], unidos: 0, periodo: '',
     leyendo: false, inicio: 0, errorLeer: '', notas: '', verNotas: false, archivo: '',
     guardando: false, errorGuardar: '',
-    verSinClase: false, nuevoDesde: '', nuevoHasta: '', nuevoMotivo: '', guardandoDia: false
+    verSinClase: false, nuevoDesde: '', nuevoHasta: '', nuevoMotivo: '', guardandoDia: false,
+    cal: null, calLeyendo: false, calInicio: 0, calArchivo: '', calError: '', calDudas: [], notasCal: '', verNotasCal: false, guardandoCal: false, calErrorGuardar: ''
   };
   var raiz = null, reloj = null;
 
@@ -242,7 +248,7 @@
     });
   }
   function leerConGemini(file) {
-    if (est.leyendo) return;
+    if (est.leyendo || est.calLeyendo) return;
     if (!haySesion()) { est.errorLeer = 'Inicia sesión de administrador en «☁ Alumnos» para leer el horario.'; pintar(); return; }
     est.leyendo = true; est.inicio = Date.now(); est.errorLeer = ''; est.archivo = file ? file.name || '' : ''; pintar(); empezarReloj();
     leerArchivo(file).then(function (archivo) {
@@ -267,6 +273,104 @@
   }
   function empezarReloj() { pararReloj(); reloj = setInterval(function () { var s = raiz && raiz.querySelector('#horSeg'); if (s) s.textContent = Math.round((Date.now() - est.inicio) / 1000) + ' s'; }, 1000); }
   function pararReloj() { if (reloj) { clearInterval(reloj); reloj = null; } }
+
+  // ------------------------------------------------------------------------------------------------- calendario escolar
+  var TIPO_CAL = { sin_clase: 'Sin clase', evaluacion: 'Evaluación', otro: 'Otra fecha' };
+  function leerCalendario(file) {
+    if (est.calLeyendo || est.leyendo) return;
+    if (!haySesion()) { est.calError = 'Inicia sesión de administrador en «☁ Alumnos» para leer el calendario.'; pintar(); return; }
+    est.calLeyendo = true; est.calInicio = Date.now(); est.calError = ''; est.calDudas = []; est.calArchivo = file ? file.name || '' : ''; pintar();
+    pararReloj(); reloj = setInterval(function () { var t = raiz && raiz.querySelector('#horCalSeg'); if (t) t.textContent = Math.round((Date.now() - est.calInicio) / 1000) + ' s'; }, 1000);
+    leerArchivo(file).then(function (archivo) {
+      return sesion().funcion(FUNCION, { accion: 'calendario', latido: true, archivo: archivo, notas: est.notasCal.trim() });
+    }).then(function (r) {
+      if (r && r.sinSesion) throw sinSesionErr();
+      if (r && r.error && !r.ok) { var e = new Error(r.mensaje || 'No se pudo leer el calendario.'); e.dudas = r.dudas; throw e; }
+      if (!r || !Array.isArray(r.fechas)) throw new Error('La respuesta no llegó completa (se cortó la conexión). Vuelve a intentar.');
+      var hoy = /^\d{4}-\d{2}-\d{2}$/.test(r.hoy || '') ? r.hoy : isoDe(new Date());
+      est.cal = {
+        periodo: r.periodo || '', inicio: r.inicio_clases || '', fin: r.fin_clases || '', hoy: hoy, verOtras: false,
+        dudas: (r.dudas || []).slice(0, 20),
+        fechas: r.fechas.map(function (f) {
+          var pasada = String(f.hasta || f.desde) < hoy;
+          return { desde: f.desde, hasta: f.hasta || f.desde, nombre: String(f.nombre || '').trim(), tipo: TIPO_CAL[f.tipo] ? f.tipo : 'otro', pasada: pasada,
+            principal: f.tipo === 'sin_clase' && !pasada, incluir: f.tipo === 'sin_clase' && !pasada };
+        })
+      };
+      est.modo = 'calendario'; est.calErrorGuardar = '';
+    }).catch(function (e) {
+      var m = (e && e.message) || 'No se pudo leer el calendario.';
+      if (/Failed to fetch|NetworkError|Load failed/i.test(m)) m = 'Se cortó la conexión con el servidor. Revisa tu internet y vuelve a intentar.';
+      if (/Not Found|\(404\)|Requested function was not found/i.test(m)) m = 'La lectura del calendario todavía no está lista en Supabase.';
+      if (/Acción no reconocida/.test(m)) m = 'La lectura del calendario todavía no está lista en Supabase (falta actualizar la función ia-horario).';
+      est.calError = m.replace(/(Elige una foto \(JPG o PNG\) o un PDF) del horario/, '$1 del calendario').replace(/página del horario/, 'página del calendario');
+      est.calDudas = (e && e.dudas) || [];
+    }).then(function () { est.calLeyendo = false; pararReloj(); pintar(); });
+  }
+  function diasDe(desde, hasta) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta || '')) return 0;
+    return Math.round((Date.parse(hasta + 'T00:00:00Z') - Date.parse(desde + 'T00:00:00Z')) / 86400000) + 1;
+  }
+  function problemaCal(f) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f.desde || '')) return 'Falta la fecha inicial.';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f.hasta || '')) return 'Falta la fecha final.';
+    if (f.hasta < f.desde) return 'La fecha final es antes de la inicial.';
+    if (diasDe(f.desde, f.hasta) > 60) return 'Son más de 60 días seguidos: revisa las fechas.';
+    return '';
+  }
+  function rangoTxt(desde, hasta) {
+    if (!desde) return '';
+    if (!hasta || hasta === desde) return fechaCorta(desde) + ' ' + desde.slice(0, 4);
+    return fechaCorta(desde) + (desde.slice(0, 4) !== hasta.slice(0, 4) ? ' ' + desde.slice(0, 4) : '') + ' – ' + fechaCorta(hasta) + ' ' + hasta.slice(0, 4);
+  }
+  // Días que se guardarían (cada día del rango, sin repetir).
+  function diasCalendario() {
+    var vistos = {}, filas = [];
+    ((est.cal && est.cal.fechas) || []).forEach(function (f) {
+      if (!f.incluir || problemaCal(f)) return;
+      var p = f.desde.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      for (var n = 0; n < 61; n++) {
+        var iso = d.toISOString().slice(0, 10);
+        if (iso > f.hasta) break;
+        if (!vistos[iso]) { vistos[iso] = true; filas.push({ fecha: iso, motivo: (f.nombre || 'Día sin clase').slice(0, 120) }); }
+        d.setUTCDate(d.getUTCDate() + 1);
+      }
+    });
+    return filas.sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; });
+  }
+  function guardarCalendario() {
+    if (!est.cal || est.guardandoCal) return;
+    var malas = est.cal.fechas.filter(function (f) { return f.incluir && problemaCal(f); });
+    if (malas.length) { est.calErrorGuardar = 'Corrige las fechas marcadas en rojo antes de guardar.'; pintar(); return; }
+    var filas = diasCalendario();
+    if (!filas.length) { est.calErrorGuardar = 'No marcaste ningún día sin clase.'; pintar(); return; }
+    if (filas.length > 400) { est.calErrorGuardar = 'Son demasiados días (' + filas.length + '). Desmarca lo que no sea de este cuatrimestre.'; pintar(); return; }
+    est.guardandoCal = true; est.calErrorGuardar = ''; pintar();
+    rest('dias_sin_clase', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: filas })
+      .then(function () {
+        est.cal = null; est.modo = 'ver'; est.verSinClase = true;
+        aviso(filas.length === 1 ? 'Se guardó 1 día sin clase.' : 'Se guardaron ' + filas.length + ' días sin clase.');
+        return cargar();
+      }, function (e) { est.calErrorGuardar = (e && e.message) || 'No se pudieron guardar los días sin clase.'; })
+      .then(function () { est.guardandoCal = false; pintar(); });
+  }
+  // Si el calendario dice otras fechas de inicio o fin de clases que las unidades de tus programas, se avisa (no se cambia nada).
+  function avisoUnidades() {
+    var c = est.cal; if (!c || (!c.inicio && !c.fin)) return '';
+    var progs = [];
+    try { if (typeof window.FullStatusProgramasMateria === 'function') progs = window.FullStatusProgramasMateria() || []; } catch (e) { progs = []; }
+    var min = '', max = '';
+    progs.forEach(function (p) { (p && p.unidades || []).forEach(function (u) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(u.desde || '') && (!min || u.desde < min)) min = u.desde;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(u.hasta || '') && (!max || u.hasta > max)) max = u.hasta;
+    }); });
+    var partes = [];
+    if (c.inicio && min && min < c.inicio && diasDe(min, c.inicio) < 120) partes.push('tus unidades empiezan el ' + fechaCorta(min) + ' y el calendario dice que las clases empiezan el ' + fechaCorta(c.inicio));
+    if (c.fin && max && max > c.fin && diasDe(c.fin, max) < 120) partes.push('tus unidades terminan el ' + fechaCorta(max) + ' y el calendario dice que las clases terminan el ' + fechaCorta(c.fin));
+    if (!partes.length) return '';
+    var txt = partes.join('; ');
+    return '<div class="hor-cal-aviso"><b>Revisa las fechas de tus unidades</b><p>' + esc(txt.charAt(0).toUpperCase() + txt.slice(1)) + '. Las fechas de cada unidad se cambian en Grupos (no se cambian solas).</p></div>';
+  }
 
   // ------------------------------------------------------------------------------------------------- editar y guardar
   function choques(lista) {
@@ -334,9 +438,23 @@
         function (e) { aviso((e && e.message) || 'No se pudo guardar.'); })
       .then(function () { est.guardandoDia = false; pintar(); });
   }
+  // «fecha» puede ser una fecha o varias separadas por coma (un periodo agrupado).
   function quitarSinClase(fecha) {
-    rest('dias_sin_clase?fecha=eq.' + encodeURIComponent(fecha), { method: 'DELETE' })
+    var lista = String(fecha || '').split(',').filter(function (f) { return /^\d{4}-\d{2}-\d{2}$/.test(f); });
+    if (!lista.length) return;
+    var filtro = lista.length === 1 ? 'fecha=eq.' + lista[0] : 'fecha=in.(' + lista.join(',') + ')';
+    rest('dias_sin_clase?' + filtro, { method: 'DELETE' })
       .then(function () { return cargar(); }, function (e) { aviso((e && e.message) || 'No se pudo quitar.'); });
+  }
+  // Días seguidos con el mismo motivo se ven como un solo periodo.
+  function agruparSinClase() {
+    var grupos = [];
+    est.sinClase.slice().sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; }).forEach(function (d) {
+      var g = grupos[grupos.length - 1];
+      if (g && g.motivo === d.motivo && diasDe(g.hasta, d.fecha) === 2) { g.hasta = d.fecha; g.fechas.push(d.fecha); }
+      else grupos.push({ desde: d.fecha, hasta: d.fecha, motivo: d.motivo, fechas: [d.fecha] });
+    });
+    return grupos;
   }
 
   // ------------------------------------------------------------------------------------------------- dibujo
@@ -376,10 +494,24 @@
     }).join('') + (ordenA.length ? '<li class="hor-totales-act"><span class="hor-punto hor-punto-act"></span><b>Actividades</b><span>' + ordenA.map(function (k) { return esc(bonito(acts[k].nombre)) + ' ' + esc(duracionTxt(acts[k].min)); }).join(', ') + ' (no cuentan como clases)</span></li>' : '') + '</ul>';
   }
   function htmlSinClase() {
-    var h = '<div class="hor-sinclase"><h3>Días sin clase</h3><p class="helptext">En estas fechas Clases no pone sesiones y Pasar lista no abre grupos. Ya están los descansos oficiales; agrega vacaciones o suspensiones de la universidad.</p>';
+    var h = '<div class="hor-sinclase"><h3>Días sin clase</h3><p class="helptext">En estas fechas Clases no pone sesiones y Pasar lista no abre grupos. Carga el calendario escolar para sacarlos de ahí, o agrégalos a mano.</p>';
+    if (haySesion()) {
+      if (est.calLeyendo) {
+        h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Leyendo el calendario…</b><span><span id="horCalSeg">' + Math.round((Date.now() - est.calInicio) / 1000) + ' s</span>' + (est.calArchivo ? ' · ' + esc(est.calArchivo) : '') + '</span></div></div>';
+      }
+      h += '<div class="row hor-botones hor-cal-botones"><label class="btn hor-subir' + (est.calLeyendo || est.leyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>Cargar calendario escolar</span><input type="file" id="horCalArchivo" accept="image/*,application/pdf"' + (est.calLeyendo || est.leyendo ? ' disabled' : '') + '></label></div>';
+      if (est.verNotasCal || est.notasCal) h += '<div class="field hor-notas"><label for="horCalNotas">Indicaciones para leerlo (opcional)</label><input type="text" id="horCalNotas" maxlength="600" placeholder="Ej. Los días en verde son vacaciones" value="' + esc(est.notasCal) + '"></div>';
+      else h += '<button type="button" class="link-sutil hor-link" data-hor="notasCal">+ Indicaciones para leerlo</button>';
+      if (est.calError && !est.calLeyendo) {
+        h += '<p class="hor-error">' + esc(est.calError) + '</p>';
+        if (est.calDudas.length) h += '<div class="hor-dudas"><ul>' + est.calDudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
+      }
+      h += '<p class="helptext hor-privado">Para leerlo, la app manda el archivo a Google Gemini (gratis). Google puede usarlo para mejorar sus modelos: no subas documentos con datos de alumnos.</p>';
+    }
     if (est.sinClase.length) {
-      h += '<ul class="hor-dias">' + est.sinClase.map(function (d) {
-        return '<li><span><b>' + esc(fechaCorta(d.fecha)) + ' ' + esc(d.fecha.slice(0, 4)) + '</b>' + (d.motivo ? ' · ' + esc(d.motivo) : '') + '</span><button type="button" class="link-sutil hor-quitar-dia" data-hor-quitar-dia="' + esc(d.fecha) + '">Quitar</button></li>';
+      h += '<ul class="hor-dias">' + agruparSinClase().map(function (g) {
+        var n = g.fechas.length;
+        return '<li><span><b>' + esc(rangoTxt(g.desde, g.hasta)) + '</b>' + (g.motivo ? ' · ' + esc(g.motivo) : '') + (n > 1 ? ' <small>(' + n + ' días)</small>' : '') + '</span><button type="button" class="link-sutil hor-quitar-dia" data-hor-quitar-dia="' + esc(g.fechas.join(',')) + '">Quitar</button></li>';
       }).join('') + '</ul>';
     } else h += '<p class="empty">No hay días marcados.</p>';
     h += '<div class="hor-fila-dia"><div class="field"><label for="horDiaDesde">Desde</label><input type="date" id="horDiaDesde" value="' + esc(est.nuevoDesde) + '"></div>' +
@@ -437,6 +569,45 @@
     });
     return h + '</ul></details>';
   }
+  function htmlCalendario() {
+    var c = est.cal, fs = c.fechas;
+    var principales = [], otras = [];
+    fs.forEach(function (f, i) { (f.principal ? principales : otras).push(i); });
+    var filas = diasCalendario(), marcadasOtras = otras.filter(function (i) { return fs[i].incluir; }).length;
+    var h = '<h2>Revisa el calendario detectado</h2>';
+    h += '<p class="helptext hor-intro">Se detectaron ' + fs.length + (fs.length === 1 ? ' fecha' : ' fechas') + (c.periodo ? ' del periodo ' + esc(c.periodo) : '') +
+      (c.inicio && c.fin ? ' (clases del ' + esc(rangoTxt(c.inicio, c.fin)) + ')' : '') + '. Marca los días sin clase y guarda: nada se guarda hasta que tú lo digas.</p>';
+    if (c.dudas.length) h += '<div class="hor-dudas"><b>No se pudo leer bien</b><ul>' + c.dudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul><p>Revisa esas fechas en el calendario y agrégalas a mano si hace falta.</p></div>';
+    h += avisoUnidades();
+    h += '<h3 class="hor-cal-tit">Días sin clase (' + principales.length + ')</h3>';
+    if (!principales.length) h += '<p class="empty">El calendario no marca días sin clase de aquí en adelante. Revisa las otras fechas abajo.</p>';
+    else h += '<ul class="hor-cal-lista">' + principales.map(function (i) { return htmlFilaCal(fs[i], i, true); }).join('') + '</ul>';
+    if (otras.length) {
+      h += '<details class="hor-act hor-cal-otras"' + (c.verOtras ? ' open' : '') + '><summary><span>Otras fechas del calendario (' + otras.length + ')</span><small>' +
+        (marcadasOtras ? marcadasOtras + (marcadasOtras === 1 ? ' marcada como día sin clase' : ' marcadas como días sin clase') : 'Evaluaciones, entregas y fechas que ya pasaron: normalmente sí hay clases') + '</small></summary>' +
+        '<p class="helptext">Márcala solo si ese día no das clase.</p><ul class="hor-cal-lista">' + otras.map(function (i) { return htmlFilaCal(fs[i], i, false); }).join('') + '</ul></details>';
+    }
+    h += '<p class="hor-cal-total">' + (filas.length ? 'Se guardarán <b>' + filas.length + (filas.length === 1 ? ' día sin clase' : ' días sin clase') + '</b>. Los que ya tenías se quedan.' : 'No hay días marcados para guardar.') + '</p>';
+    if (est.calErrorGuardar) h += '<p class="hor-error">' + esc(est.calErrorGuardar) + '</p>';
+    h += '<div class="row hor-botones"><button class="btn" data-hor="guardarCal"' + (est.guardandoCal ? ' disabled' : '') + '>' + (est.guardandoCal ? 'Guardando…' : 'Guardar días sin clase') + '</button>' +
+      '<button class="btn secondary" data-hor="cancelarCal"' + (est.guardandoCal ? ' disabled' : '') + '>Cancelar</button></div>';
+    return h;
+  }
+  function htmlFilaCal(f, i, editable) {
+    var prob = f.incluir ? problemaCal(f) : '', n = diasDe(f.desde, f.hasta);
+    var etq = f.pasada ? 'Ya pasó' : TIPO_CAL[f.tipo];
+    var abrir = editable && f.incluir && (f.editar || !!prob);
+    var h = '<li class="hor-cal-fila' + (prob ? ' mala' : '') + (f.incluir ? '' : ' fuera') + '"><div class="hor-cal-cab"><label class="hor-cal-check"><input type="checkbox" data-cal-incluir="' + i + '"' + (f.incluir ? ' checked' : '') + '>' +
+      '<span><span class="hor-cal-1"><b>' + esc(rangoTxt(f.desde, f.hasta)) + '</b>' + (n > 1 ? ' <small>·\u00a0' + n + '\u00a0días</small>' : '') + (editable ? '' : ' <small>·\u00a0' + esc(etq) + '</small>') + '</span><small>' + esc(f.nombre) + '</small></span></label>' +
+      (editable && f.incluir && !abrir ? '<button type="button" class="link-sutil hor-cal-cambiar" data-cal-editar="' + i + '">Cambiar</button>' : '') + '</div>';
+    if (abrir) {
+      h += '<div class="hor-cal-campos"><label class="hor-td"><span>Desde</span><input type="date" data-cal-campo="desde" data-i="' + i + '" value="' + esc(f.desde) + '"></label>' +
+        '<label class="hor-td"><span>Hasta</span><input type="date" data-cal-campo="hasta" data-i="' + i + '" value="' + esc(f.hasta) + '"></label>' +
+        '<label class="hor-td hor-cal-nombre"><span>Motivo</span><input type="text" maxlength="120" data-cal-campo="nombre" data-i="' + i + '" value="' + esc(f.nombre) + '"></label></div>';
+    }
+    if (prob) h += '<span class="hor-prob">' + esc(prob) + '</span>';
+    return h + '</li>';
+  }
   function htmlVer() {
     var h = '<h2>Mi horario' + (est.filas.length ? ' <span class="hor-cuenta">' + est.filas.length + (est.filas.length === 1 ? ' clase' : ' clases') + ' a la semana</span>' : '') + '</h2>';
     if (!listo()) return h + '<p class="empty">Falta cargar supabase-asistencias.js.</p>';
@@ -471,15 +642,17 @@
   function pintar() {
     if (!raiz || !raiz.isConnected) return;
     var foco = document.activeElement && raiz.contains(document.activeElement) ? document.activeElement : null;
-    var focoSel = foco ? (foco.id ? '#' + foco.id : (foco.getAttribute('data-hor-campo') ? '[data-hor-campo="' + foco.getAttribute('data-hor-campo') + '"][data-i="' + foco.getAttribute('data-i') + '"]' : null)) : null;
-    raiz.innerHTML = est.modo === 'editar' && est.borrador ? htmlEditor() : htmlVer();
+    var focoSel = foco ? (foco.id ? '#' + foco.id : (foco.getAttribute('data-hor-campo') ? '[data-hor-campo="' + foco.getAttribute('data-hor-campo') + '"][data-i="' + foco.getAttribute('data-i') + '"]' :
+      (foco.getAttribute('data-cal-campo') ? '[data-cal-campo="' + foco.getAttribute('data-cal-campo') + '"][data-i="' + foco.getAttribute('data-i') + '"]' : null))) : null;
+    raiz.innerHTML = est.modo === 'editar' && est.borrador ? htmlEditor() : (est.modo === 'calendario' && est.cal ? htmlCalendario() : htmlVer());
     if (focoSel) { var f = raiz.querySelector(focoSel); if (f && f.focus) { try { f.focus(); } catch (e) { /* nada */ } } }
   }
 
   // ------------------------------------------------------------------------------------------------- eventos
   function alClic(ev) {
-    var b = ev.target.closest('[data-hor],[data-hor-quitar],[data-hor-quitar-dia]');
+    var b = ev.target.closest('[data-hor],[data-hor-quitar],[data-hor-quitar-dia],[data-cal-editar]');
     if (!b || !raiz.contains(b) || b.disabled) return;
+    if (b.hasAttribute('data-cal-editar') && est.cal) { var fe = est.cal.fechas[Number(b.getAttribute('data-cal-editar'))]; if (fe) fe.editar = true; pintar(); var ce = raiz.querySelector('[data-cal-campo="desde"][data-i="' + b.getAttribute('data-cal-editar') + '"]'); if (ce) ce.focus(); return; }
     if (b.hasAttribute('data-hor-quitar')) { est.borrador.splice(Number(b.getAttribute('data-hor-quitar')), 1); pintar(); return; }
     if (b.hasAttribute('data-hor-quitar-dia')) { quitarSinClase(b.getAttribute('data-hor-quitar-dia')); return; }
     var acc = b.getAttribute('data-hor');
@@ -496,6 +669,9 @@
     }
     else if (acc === 'verSinClase') { est.verSinClase = !est.verSinClase; pintar(); }
     else if (acc === 'agregarDia') agregarSinClase();
+    else if (acc === 'guardarCal') guardarCalendario();
+    else if (acc === 'cancelarCal') confirmar('¿Descartar el calendario detectado? No se guardó nada.', function () { est.cal = null; est.modo = 'ver'; est.calErrorGuardar = ''; pintar(); });
+    else if (acc === 'notasCal') { est.verNotasCal = true; pintar(); var nc = document.getElementById('horCalNotas'); if (nc) nc.focus(); }
     else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('horNotas'); if (n) n.focus(); }
     else if (acc === 'borrar') borrarHorario();
     else if (acc === 'recargar') cargar();
@@ -509,7 +685,10 @@
       else f[campo] = t.value;
       return;
     }
+    var cc = t.getAttribute('data-cal-campo');
+    if (cc && est.cal && est.cal.fechas[i]) { est.cal.fechas[i][cc] = t.value; return; }
     if (t.id === 'horNotas') est.notas = t.value;
+    else if (t.id === 'horCalNotas') est.notasCal = t.value;
     else if (t.id === 'horDiaDesde') est.nuevoDesde = t.value;
     else if (t.id === 'horDiaHasta') est.nuevoHasta = t.value;
     else if (t.id === 'horDiaMotivo') est.nuevoMotivo = t.value;
@@ -518,6 +697,9 @@
     var t = ev.target;
     if (t.hasAttribute('data-hor-act')) { var a = est.actividades[Number(t.getAttribute('data-hor-act'))]; if (a) a.incluir = t.checked; est.verActividades = true; est.errorGuardar = ''; pintar(); return; }
     if (t.id === 'horArchivo') { var file = t.files && t.files[0]; t.value = ''; if (file) leerConGemini(file); return; }
+    if (t.id === 'horCalArchivo') { var fc = t.files && t.files[0]; t.value = ''; if (fc) leerCalendario(fc); return; }
+    if (t.hasAttribute('data-cal-incluir') && est.cal) { var fi = est.cal.fechas[Number(t.getAttribute('data-cal-incluir'))]; if (fi) fi.incluir = t.checked; if (!fi.principal) est.cal.verOtras = true; est.calErrorGuardar = ''; pintar(); return; }
+    if (t.getAttribute('data-cal-campo')) { alEscribir(ev); est.calErrorGuardar = ''; pintar(); return; }
     alEscribir(ev);
     // Al terminar de editar una fila se repinta para marcar en rojo lo que esté mal (y se quita el aviso viejo de guardar).
     if (t.getAttribute('data-hor-campo')) { est.errorGuardar = ''; pintar(); }
@@ -526,7 +708,11 @@
     if (!el) return;
     if (raiz !== el) {
       raiz = el;
-      el.addEventListener('toggle', function (ev) { if (ev.target && ev.target.classList && ev.target.classList.contains('hor-act')) est.verActividades = ev.target.open; }, true);
+      el.addEventListener('toggle', function (ev) {
+        if (!ev.target || !ev.target.classList) return;
+        if (ev.target.classList.contains('hor-cal-otras')) { if (est.cal) est.cal.verOtras = ev.target.open; }
+        else if (ev.target.classList.contains('hor-act')) est.verActividades = ev.target.open;
+      }, true);
       el.addEventListener('click', alClic);
       el.addEventListener('input', alEscribir);
       el.addEventListener('change', alCambiar);

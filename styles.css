@@ -1169,3 +1169,33 @@ html.vista-celular .hor-td:first-child{grid-column:1 / -1;}
 .hor-bloque-act b{color:var(--ink-soft);}
 .hor-punto-act{background:transparent;border:1.5px dashed var(--ink-soft);}
 .hor-totales-act b{color:var(--ink-soft);}
+
+/* Calendario escolar leído con IA (30/dic/2026): revisión antes de guardar los días sin clase. */
+.hor-cal-botones{margin-top:8px;}
+.hor-cal-tit{margin:16px 0 6px;font-size:1rem;}
+.hor-cal-lista{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;}
+.hor-cal-fila{border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;}
+.hor-cal-fila.fuera{border-style:dashed;background:transparent;}
+.hor-cal-fila.mala{border-color:#E0464B;background:#FFF6F6;}
+.hor-cal-check{display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:.9rem;}
+.hor-cal-check input{margin-top:3px;width:18px;height:18px;flex:0 0 auto;}
+.hor-cal-check span{display:flex;flex-direction:column;gap:2px;}
+.hor-cal-1{display:block !important;}
+.hor-cal-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+.hor-cal-cambiar{font-size:.84rem;white-space:nowrap;padding:2px 0;}
+.hor-cal-check small{color:var(--ink-soft);font-size:.8rem;}
+.hor-cal-campos{display:grid;grid-template-columns:150px 150px minmax(160px,1fr);gap:8px;margin:8px 0 2px 28px;}
+.hor-cal-campos input{width:100%;}
+.hor-cal-campos .hor-td span{display:block !important;font-size:.74rem;color:var(--ink-soft);}
+html.vista-celular .hor-cal-campos .hor-td:first-child{grid-column:auto;}
+.hor-cal-fila .hor-prob{display:block;margin:4px 0 0 28px;}
+.hor-cal-otras .hor-cal-fila{border-color:transparent;padding:6px 8px;}
+.hor-cal-otras .hor-cal-fila:not(.fuera){border-color:var(--line);}
+.hor-cal-total{margin:14px 0 0;font-size:.92rem;}
+.hor-cal-aviso{background:var(--accent-soft);color:var(--accent-texto);border-radius:12px;padding:10px 14px;margin:10px 0;font-size:.88rem;}
+.hor-cal-aviso p{margin:4px 0 0;line-height:1.45;}
+.hor-dias small{color:var(--ink-soft);font-size:.78rem;}
+html.vista-celular .hor-cal-campos{grid-template-columns:1fr 1fr;margin-left:0;}
+html.vista-celular .hor-cal-nombre{grid-column:1 / -1;}
+html.vista-celular .hor-cal-fila .hor-prob{margin-left:0;}
+@media (max-width:560px){.hor-cal-campos{grid-template-columns:1fr 1fr;margin-left:0;}.hor-cal-nombre{grid-column:1 / -1;}}
