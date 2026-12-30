@@ -399,7 +399,7 @@ function textoHilo(clases: any[], unidad: number, tema: string, fecha = ""): { t
   const regla = "\nReglas del hilo: esta clase CONTINÚA el curso. No vuelvas a explicar desde cero lo que ya se vio (si lo vas a usar, recuérdalo en 1 o 2 minutos); no adelantes lo que el plan pone después; si una clase anterior dejó algo pendiente (revisar un diagnóstico, una tarea, una entrega), retómalo al inicio; usa los mismos nombres, reglas y forma de trabajo. Si el tema no es el primero de la unidad según el plan, da por visto lo que el plan pone antes." +
     (fecha ? " Las clases marcadas «DESPUÉS» están planeadas para más adelante: no las des por vistas ni adelantes su contenido." : "");
   if (!clases.length) return { texto: "\n\nEL HILO DEL CURSO: el profesor todavía no ha guardado clases de esta unidad ni de la anterior." + regla, n: 0 };
-  let t = "\n\nEL HILO DEL CURSO (clases que el profesor ya guardó de la unidad anterior y de esta, en el orden en que las preparó; el tema de ahora es «" + tema + "»):";
+  let t = "\n\nEL HILO DEL CURSO (clases que el profesor ya guardó de la unidad anterior y de esta, por fecha; las que no tienen fecha, en el orden en que las preparó; el tema de ahora es «" + tema + "»" + (fecha ? ", para el " + fecha : "") + "):";
   clases.slice(-14).forEach((c, i) => {
     const temas = (Array.isArray(c.explicacion) ? c.explicacion : []).map((x: any) => x && x.subtitulo).filter(Boolean).slice(0, 6).join("; ");
     const ms: any[] = Array.isArray(c.momentos) ? c.momentos : [];
