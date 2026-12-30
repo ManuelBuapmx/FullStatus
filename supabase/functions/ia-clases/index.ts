@@ -25,6 +25,9 @@
 //      junto con las correcciones que el profesor pidió recordar, se le manda a Gemini en CADA pedido.
 //   3) EL HILO: se le manda el resumen de las clases que el profesor ya guardó de esta unidad y la anterior, con reglas para
 //      continuar sin repetir, sin adelantar y retomando lo pendiente.
+// Versión 8 (29/dic/2026): con el HORARIO del profesor (supabase-horario.js), la app manda la sesión real: fecha, hora, aula,
+// grupo y «clase N de M» de la unidad. Va en el pedido y ordena el hilo por fecha; las clases guardadas con fecha posterior
+// se marcan como «todavía no se da» para que Gemini no las dé por vistas.
 // «Me voy a crear una API en Gemini para implementarla, vamos a crear un apartado para teoría y prácticas para generar
 // las clases.» Antes eligió usar Gemini para «Crear actividades y exámenes, Preparar mis clases, Asesoramiento para mí
 // (no para alumnos)», y para PLC pidió ayuda sobre todo con «Ladder y FBD en LOGO!Soft» y «Cableado y pase al LOGO!».
@@ -392,8 +395,9 @@ function textoLecciones(lecciones: any[], materia: string): { texto: string; n: 
   });
   return { texto: t, n: vale.length };
 }
-function textoHilo(clases: any[], unidad: number, tema: string): { texto: string; n: number } {
-  const regla = "\nReglas del hilo: esta clase CONTINÚA el curso. No vuelvas a explicar desde cero lo que ya se vio (si lo vas a usar, recuérdalo en 1 o 2 minutos); no adelantes lo que el plan pone después; si una clase anterior dejó algo pendiente (revisar un diagnóstico, una tarea, una entrega), retómalo al inicio; usa los mismos nombres, reglas y forma de trabajo. Si el tema no es el primero de la unidad según el plan, da por visto lo que el plan pone antes.";
+function textoHilo(clases: any[], unidad: number, tema: string, fecha = ""): { texto: string; n: number } {
+  const regla = "\nReglas del hilo: esta clase CONTINÚA el curso. No vuelvas a explicar desde cero lo que ya se vio (si lo vas a usar, recuérdalo en 1 o 2 minutos); no adelantes lo que el plan pone después; si una clase anterior dejó algo pendiente (revisar un diagnóstico, una tarea, una entrega), retómalo al inicio; usa los mismos nombres, reglas y forma de trabajo. Si el tema no es el primero de la unidad según el plan, da por visto lo que el plan pone antes." +
+    (fecha ? " Las clases marcadas «DESPUÉS» están planeadas para más adelante: no las des por vistas ni adelantes su contenido." : "");
   if (!clases.length) return { texto: "\n\nEL HILO DEL CURSO: el profesor todavía no ha guardado clases de esta unidad ni de la anterior." + regla, n: 0 };
   let t = "\n\nEL HILO DEL CURSO (clases que el profesor ya guardó de la unidad anterior y de esta, en el orden en que las preparó; el tema de ahora es «" + tema + "»):";
   clases.slice(-14).forEach((c, i) => {
@@ -401,7 +405,9 @@ function textoHilo(clases: any[], unidad: number, tema: string): { texto: string
     const ms: any[] = Array.isArray(c.momentos) ? c.momentos : [];
     const cierre = ms.length ? (ms[ms.length - 1].transicion || ms[ms.length - 1].nombre || "") : "";
     const ent = c.actividad && c.actividad.entregable ? c.actividad.entregable : "";
-    let linea = "\n" + (i + 1) + ". Unidad " + c.unidad + " · " + (c.tipo === "practica" ? "Práctica" : "Teoría") + " · «" + c.titulo + "» (" + c.duracion_min + " min)." +
+    const cf = /^\d{4}-\d{2}-\d{2}/.test(String(c.fecha || "")) ? String(c.fecha).slice(0, 10) : "";
+    const cuando = cf ? " · " + (c.sesion ? "clase " + c.sesion + ", " : "") + cf + (fecha && cf > fecha ? " [DESPUÉS de esta: todavía no se da]" : "") : "";
+    let linea = "\n" + (i + 1) + ". Unidad " + c.unidad + cuando + " · " + (c.tipo === "practica" ? "Práctica" : "Teoría") + " · «" + c.titulo + "» (" + c.duracion_min + " min)." +
       (c.objetivo ? " Logro: " + c.objetivo : "") + (temas ? " Temas: " + temas + "." : "") + (ent ? " Entrega: " + ent + "." : "") + (cierre ? " Cierre: " + cierre : "");
     linea = linea.slice(0, 520);
     if (t.length + linea.length < 6000) t += linea;
@@ -532,12 +538,22 @@ Deno.serve(async (req: Request) => {
   const unidadTitulo = String(cuerpo?.unidad_titulo || "").trim().slice(0, 200);
   const duracion = Math.max(20, Math.min(300, Math.round(Number(cuerpo?.duracion_min) || 120)));
   const notas = String(cuerpo?.notas || "").trim().slice(0, 1500);
+  // Sesión del horario (versión 8): todo opcional.
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(cuerpo?.fecha || "")) ? String(cuerpo.fecha) : "";
+  const fechaTexto = String(cuerpo?.fecha_texto || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  const sesionN = Math.max(0, Math.min(300, Math.round(Number(cuerpo?.sesion) || 0)));
+  const totalSes = Math.max(0, Math.min(300, Math.round(Number(cuerpo?.total_sesiones) || 0)));
+  const horaTxt = String(cuerpo?.hora || "").replace(/[^0-9:–-]/g, "").slice(0, 20);
+  const aula = String(cuerpo?.aula || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const grupoTxt = String(cuerpo?.grupo || "").replace(/[^0-9A-Za-z]/g, "").slice(0, 20);
   if (!materia) return json({ error: "entrada", mensaje: "Elige la materia." }, 400);
   if (!tema) return json({ error: "entrada", mensaje: "Escribe el tema de la clase." }, 400);
 
   const sistema = GENERAL + "\n\n" + contextoDe(materia);
   let pedido = "Prepara una clase de " + (tipo === "practica" ? "PRÁCTICA (Saber Hacer)" : "TEORÍA (Saber)") + " de " + duracion + " minutos.\n" +
     "Materia: " + materia + "\nUnidad " + unidad + (unidadTitulo ? ": " + unidadTitulo : "") + "\nTema: " + tema + "\n" +
+    (fecha ? "Cuándo: " + (fechaTexto || fecha) + (horaTxt ? ", de " + horaTxt : "") + (aula ? ", en " + aula : "") + (grupoTxt ? ", grupo " + grupoTxt : "") + "." +
+      (sesionN && totalSes ? " Es la clase " + sesionN + " de " + totalSes + " de esta unidad según el horario del profesor" + (sesionN === totalSes ? " (la ÚLTIMA de la unidad)" : sesionN === 1 ? " (la PRIMERA de la unidad)" : "") + "." : "") + "\n" : "") +
     (notas ? "Indicaciones del profesor: " + notas + "\n" : "");
   if (accion === "ajustar") {
     const instruccion = String(cuerpo?.instruccion || "").trim().slice(0, 1000);
@@ -557,11 +573,11 @@ Deno.serve(async (req: Request) => {
     const excluir = Number(cuerpo?.clase_id) || 0;
     const [lecciones, previas] = await Promise.all([
       leerRest(url, h, "ia_lecciones?activa=eq.true&select=codigo,materia,texto,origen,veces&order=origen.asc,veces.desc,actualizado_en.desc&limit=60"),
-      leerRest(url, h, "clases_ia?select=id,unidad,tipo,titulo,duracion_min,objetivo:contenido->>objetivo,explicacion:contenido->explicacion,actividad:contenido->actividad,momentos:contenido->momentos" +
-        "&materia=eq." + encodeURIComponent(materia) + "&unidad=in.(" + Math.max(1, unidad - 1) + "," + unidad + ")&order=unidad.asc,creado_en.asc&limit=30"),
+      leerRest(url, h, "clases_ia?select=id,unidad,tipo,titulo,duracion_min,fecha,sesion,objetivo:contenido->>objetivo,explicacion:contenido->explicacion,actividad:contenido->actividad,momentos:contenido->momentos" +
+        "&materia=eq." + encodeURIComponent(materia) + "&unidad=in.(" + Math.max(1, unidad - 1) + "," + unidad + ")&order=unidad.asc,fecha.asc.nullslast,creado_en.asc&limit=30"),
     ]);
     const lec = textoLecciones(lecciones, materia);
-    const hilo = textoHilo(previas.filter((c) => Number(c.id) !== excluir), unidad, tema);
+    const hilo = textoHilo(previas.filter((c) => Number(c.id) !== excluir), unidad, tema, fecha);
     const sistemaTodo = sistema + lec.texto + hilo.texto +
       "\n\nANTES DE RESPONDER: revisa tu clase contra CADA regla de arriba, las lecciones aprendidas y el hilo del curso. Un programa la va a revisar y te la va a regresar si falla algo (objetivo, minutos que suman la duración, margen, pasos del guion, señales para avanzar, palabras, cantidades inventadas, lista de cotejo de 100, «verificar», material completo, conceptos dados por sabidos). Si una indicación del profesor choca con una regla, gana la del profesor.";
 

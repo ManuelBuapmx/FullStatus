@@ -1,0 +1,508 @@
+/* supabase-horario.js — «Mi horario» (FullStatus Admin, Windows y APK). Propiedad intelectual de PRISMAL MESH.
+   PRISMAL MESH (29/dic/2026): «quiero que se vean los horarios de cada materia y que en las apps de admin haya opción para
+   cargar horario, la IA los analice y los acomode automáticamente».
+
+   - Grupos → tarjeta «Mi horario»: «Cargar foto o PDF» manda el archivo a la función ia-horario (Gemini gratis, la misma
+     clave de «Clases»), que lo lee y lo acomoda (días, horas, materias del catálogo, grupos «5A», bloques seguidos unidos,
+     choques). El profesor revisa y corrige la tabla y la guarda (RPC horario_guardar: reemplaza el horario completo).
+     También se puede escribir o editar a mano, y se marcan los «Días sin clase» (tabla dias_sin_clase).
+   - Lo usan: Pasar lista (abre el grupo que toca a esa hora, app.js), Clases (fecha, duración y número de cada sesión de
+     la unidad, supabase-clases.js), la tarjeta «Materias» (horario de cada materia) y la app del alumno (RPC mi_horario).
+   - Se guarda una copia en el equipo (localStorage «fsHorario_v1») para que Pasar lista funcione sin internet.
+   - A Gemini solo va el archivo del horario, los nombres de las materias y los grupos del profesor: nunca datos de alumnos.
+
+   window.FullStatusHorario = { montarTarjeta(el), cargar(), sesiones(), deMateria(materia, grupo), grupos(materia),
+     fechas(materia, grupo, desde, hasta), actual(fecha), siguiente(fecha), sinClase(), claveGrupo(t), resumenMateria(materia),
+     textoSesion(s) }
+   Cuando cambia el horario se dispara el evento «fullstatus:horario» en window. */
+(function () {
+  'use strict';
+
+  var FUNCION = 'ia-horario';
+  var CLAVE_CACHE = 'fsHorario_v1';
+  var DIAS = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+  var DIAS_C = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+  var MESES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  var MAX_BYTES = 9 * 1024 * 1024;
+
+  var ICONO = {
+    subir: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>',
+    chispa: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>',
+    quitar: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+  };
+
+  var est = {
+    filas: [], sinClase: [], guardadoEn: null, cargando: false, error: '', sinTabla: false, cargadoUnaVez: false,
+    modo: 'ver', borrador: null, desdeGemini: false, dudas: [], unidos: 0, periodo: '',
+    leyendo: false, inicio: 0, errorLeer: '', notas: '', verNotas: false, archivo: '',
+    guardando: false, errorGuardar: '',
+    verSinClase: false, nuevoDesde: '', nuevoHasta: '', nuevoMotivo: '', guardandoDia: false
+  };
+  var raiz = null, reloj = null;
+
+  // ------------------------------------------------------------------------------------------------- utilidades
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function claveNombre(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function claveGrupo(t) {
+    var x = String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[\s°º\-_.]+/g, '');
+    var m = /(\d{1,2}[A-Z])$/.exec(x);
+    return m ? m[1] : x;
+  }
+  function bonito(t) {
+    var pequenas = { de: 1, del: 1, la: 1, las: 1, los: 1, el: 1, y: 1, e: 1, en: 1, a: 1, para: 1, con: 1 };
+    return String(t || '').toLowerCase().split(/\s+/).map(function (p, i) {
+      if (!p) return p;
+      if (/^(i|ii|iii|iv|v|vi|vii|viii|ix|x|plc|plcs)$/.test(p)) return p.toUpperCase();
+      return i > 0 && pequenas[p] ? p : p.charAt(0).toUpperCase() + p.slice(1);
+    }).join(' ');
+  }
+  function corto(materia) {
+    var b = bonito(materia);
+    if (/controladores l[oó]gicos/i.test(b)) return 'PLC';
+    return b.length > 26 ? b.slice(0, 24).trim() + '…' : b;
+  }
+  function minutos(hhmm) { var p = String(hhmm || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); }
+  function hhmm(t) { var m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? (m[1].length === 1 ? '0' + m[1] : m[1]) + ':' + m[2] : ''; }
+  function horaBonita(t) { var h = hhmm(t); return h ? String(Number(h.slice(0, 2))) + ':' + h.slice(3) : ''; }
+  function duracionTxt(min) {
+    min = Number(min) || 0;
+    var h = Math.floor(min / 60), r = min % 60;
+    return h ? h + ' h' + (r ? ' ' + r + ' min' : '') : r + ' min';
+  }
+  function isoDe(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function diaDeIso(iso) { var p = iso.split('-'); var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); return ((d.getUTCDay() + 6) % 7) + 1; }
+  function fechaCorta(iso) { var p = String(iso || '').split('-'); if (p.length < 3) return ''; return DIAS_C[diaDeIso(iso)] + ' ' + Number(p[2]) + ' ' + MESES_C[Number(p[1]) - 1]; }
+  function sesion() { return window.FullStatusSupabase; }
+  function listo() { var s = sesion(); return !!(s && typeof s.rest === 'function' && typeof s.rpc === 'function'); }
+  function haySesion() { try { return listo() && sesion().haySesion(); } catch (e) { return false; } }
+  function aviso(msg, ms) { if (window.FullStatusUI && window.FullStatusUI.aviso) window.FullStatusUI.aviso(msg, ms); }
+  function confirmar(msg, si) { if (window.FullStatusUI && window.FullStatusUI.confirmar) window.FullStatusUI.confirmar(msg, si); else if (window.confirm(msg)) si(); }
+  function sinSesionErr() { var e = new Error('Inicia sesión de administrador en «☁ Alumnos» para continuar.'); e.sinSesion = true; return e; }
+  function rest(ruta, op) { return sesion().rest(ruta, op).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+  function rpc(nombre, cuerpo) { return sesion().rpc(nombre, cuerpo).then(function (r) { if (r && r.sinSesion) throw sinSesionErr(); return r; }); }
+  function esFaltaTabla(e) { return /does not exist|no existe|PGRST20[25]|Could not find the (table|function)|schema cache|\(404\)/i.test((e && e.message) || ''); }
+
+  // Materias que el profesor da (programas y grupos) y grupos del equipo: el catálogo que se le manda a Gemini.
+  function catalogoMaterias() {
+    var lista = [];
+    try { if (typeof window.FullStatusProgramasMateria === 'function') lista = (window.FullStatusProgramasMateria() || []).map(function (p) { return p && p.materia; }); } catch (e) { lista = []; }
+    var vistos = {}, salida = [];
+    lista.concat(est.filas.map(function (f) { return f.materia; })).forEach(function (m) {
+      var k = claveNombre(m);
+      if (m && k && !vistos[k]) { vistos[k] = true; salida.push(String(m).trim()); }
+    });
+    return salida;
+  }
+  function gruposEquipo() {
+    var g = [];
+    try { if (typeof window.FullStatusGrupos === 'function') g = window.FullStatusGrupos() || []; } catch (e) { g = []; }
+    var vistos = {};
+    return g.map(function (x) { return claveGrupo(x.grupoBase || x.nombre); }).filter(function (k) { if (!k || vistos[k]) return false; vistos[k] = true; return true; });
+  }
+
+  // ------------------------------------------------------------------------------------------------- datos
+  function guardarCache() {
+    try { localStorage.setItem(CLAVE_CACHE, JSON.stringify({ filas: est.filas, sinClase: est.sinClase, guardadoEn: est.guardadoEn })); } catch (e) { /* sin espacio */ }
+  }
+  function leerCache() {
+    try {
+      var c = JSON.parse(localStorage.getItem(CLAVE_CACHE) || 'null');
+      if (c && Array.isArray(c.filas)) { est.filas = c.filas; est.sinClase = Array.isArray(c.sinClase) ? c.sinClase : []; est.guardadoEn = c.guardadoEn || null; }
+    } catch (e) { /* copia dañada: se ignora */ }
+  }
+  function normalizarFila(f) {
+    return { materia: String(f.materia || '').trim(), grupo: claveGrupo(f.grupo), dia: Number(f.dia) || 0, inicio: hhmm(f.inicio), fin: hhmm(f.fin), aula: String(f.aula || '').trim() };
+  }
+  function avisarCambio() {
+    try { window.dispatchEvent(new CustomEvent('fullstatus:horario')); } catch (e) { /* navegador viejo */ }
+  }
+  function cargar() {
+    if (!haySesion()) return Promise.resolve(false);
+    est.cargando = true; est.error = ''; pintar();
+    return Promise.all([
+      rest('horario?select=materia,grupo,dia,inicio,fin,aula&order=dia.asc,inicio.asc'),
+      rest('dias_sin_clase?select=fecha,motivo&order=fecha.asc').catch(function () { return null; })
+    ]).then(function (r) {
+      var antes = JSON.stringify([est.filas, est.sinClase]);
+      est.filas = (Array.isArray(r[0]) ? r[0] : []).map(normalizarFila).filter(function (f) { return f.dia && f.inicio && f.fin; });
+      if (Array.isArray(r[1])) est.sinClase = r[1].map(function (d) { return { fecha: String(d.fecha).slice(0, 10), motivo: d.motivo || '' }; });
+      est.sinTabla = false; est.cargadoUnaVez = true; est.guardadoEn = new Date().toISOString();
+      guardarCache();
+      if (antes !== JSON.stringify([est.filas, est.sinClase])) avisarCambio();
+      return true;
+    }, function (e) {
+      if (esFaltaTabla(e)) est.sinTabla = true;
+      else if (!e.sinSesion) est.error = (e && e.message) || 'No se pudo leer tu horario.';
+      return false;
+    }).then(function (ok) { est.cargando = false; pintar(); return ok; });
+  }
+
+  // Sesiones de una materia (y de un grupo, si se pide) ordenadas por día y hora.
+  function deMateria(materia, grupo) {
+    var k = claveNombre(materia), kg = grupo ? claveGrupo(grupo) : '';
+    return est.filas.filter(function (f) { return claveNombre(f.materia) === k && (!kg || f.grupo === kg); })
+      .sort(function (a, b) { return a.dia - b.dia || minutos(a.inicio) - minutos(b.inicio); });
+  }
+  function grupos(materia) {
+    var vistos = {}, g = [];
+    deMateria(materia).forEach(function (f) { if (!vistos[f.grupo]) { vistos[f.grupo] = true; g.push(f.grupo); } });
+    return g;
+  }
+  function esSinClase(iso) { return est.sinClase.some(function (d) { return d.fecha === iso; }); }
+  // Fechas reales de clase de una materia entre dos fechas (AAAA-MM-DD), sin los días sin clase.
+  function fechas(materia, grupo, desde, hasta) {
+    var ses = deMateria(materia, grupo);
+    if (!ses.length || !/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta || '') || hasta < desde) return [];
+    var salida = [], p = desde.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])), vueltas = 0;
+    while (vueltas++ < 400) {
+      var iso = d.toISOString().slice(0, 10);
+      if (iso > hasta) break;
+      var dia = ((d.getUTCDay() + 6) % 7) + 1;
+      if (!esSinClase(iso)) ses.forEach(function (s) {
+        if (s.dia === dia) salida.push({ fecha: iso, dia: dia, inicio: s.inicio, fin: s.fin, minutos: minutos(s.fin) - minutos(s.inicio), aula: s.aula, grupo: s.grupo, materia: s.materia });
+      });
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    return salida;
+  }
+  // La clase que toca ahora (desde 10 min antes de empezar hasta que termina).
+  function actual(ahora) {
+    ahora = ahora || new Date();
+    if (esSinClase(isoDe(ahora))) return null;
+    var dia = ((ahora.getDay() + 6) % 7) + 1, m = ahora.getHours() * 60 + ahora.getMinutes();
+    return est.filas.filter(function (f) { return f.dia === dia && m >= minutos(f.inicio) - 10 && m < minutos(f.fin); })
+      .sort(function (a, b) { return minutos(a.inicio) - minutos(b.inicio); })[0] || null;
+  }
+  function siguiente(ahora) {
+    ahora = ahora || new Date();
+    if (!est.filas.length) return null;
+    for (var k = 0; k < 15; k++) {
+      var d = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + k);
+      var iso = isoDe(d);
+      if (esSinClase(iso)) continue;
+      var dia = ((d.getDay() + 6) % 7) + 1, m = k === 0 ? ahora.getHours() * 60 + ahora.getMinutes() : -1;
+      var hoy = est.filas.filter(function (f) { return f.dia === dia && minutos(f.fin) > m; }).sort(function (a, b) { return minutos(a.inicio) - minutos(b.inicio); });
+      if (hoy.length) return Object.assign({ fecha: iso }, hoy[0]);
+    }
+    return null;
+  }
+  function textoSesion(s) { return DIAS[s.dia] + ' ' + horaBonita(s.inicio) + '–' + horaBonita(s.fin) + (s.aula ? ' · ' + s.aula : ''); }
+  // «Lun y mié 7:00–9:00 · 5A · 4 h a la semana» (para la tarjeta Materias).
+  function resumenMateria(materia) {
+    var ses = deMateria(materia);
+    if (!ses.length) return null;
+    var porGrupo = {};
+    ses.forEach(function (s) { (porGrupo[s.grupo] = porGrupo[s.grupo] || []).push(s); });
+    return Object.keys(porGrupo).map(function (g) {
+      var l = porGrupo[g], total = l.reduce(function (t, s) { return t + minutos(s.fin) - minutos(s.inicio); }, 0);
+      return { grupo: g, sesiones: l, minutos: total, texto: l.map(function (s) { return DIAS_C[s.dia] + ' ' + horaBonita(s.inicio) + '–' + horaBonita(s.fin); }).join(', ') };
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------------- leer con Gemini
+  function leerArchivo(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) return reject(new Error('No se eligió ningún archivo.'));
+      var tipo = String(file.type || '').toLowerCase();
+      var esPdf = tipo === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+      if (!esPdf && !/^image\//.test(tipo)) return reject(new Error('Elige una foto (JPG o PNG) o un PDF del horario.'));
+      if (file.size > (esPdf ? MAX_BYTES : 25 * 1024 * 1024)) return reject(new Error('El archivo es muy grande (máximo 9 MB). Usa solo la página del horario.'));
+      var fr = new FileReader();
+      fr.onerror = function () { reject(new Error('No se pudo abrir el archivo.')); };
+      fr.onload = function () {
+        var url = String(fr.result || '');
+        if (esPdf) return resolve({ tipo: 'application/pdf', datos: url.replace(/^data:[^,]*,/, '') });
+        // Foto: se reduce a 2000 px por lado (se lee igual y sube mucho más rápido).
+        var img = new Image();
+        img.onerror = function () { reject(new Error('No se pudo abrir la imagen. Usa una foto JPG o PNG.')); };
+        img.onload = function () {
+          var lado = Math.max(img.naturalWidth, img.naturalHeight) || 1, f = Math.min(1, 2000 / lado);
+          var c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.naturalWidth * f)); c.height = Math.max(1, Math.round(img.naturalHeight * f));
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          var jpg = c.toDataURL('image/jpeg', 0.88);
+          resolve({ tipo: 'image/jpeg', datos: jpg.replace(/^data:[^,]*,/, '') });
+        };
+        img.src = url;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function leerConGemini(file) {
+    if (est.leyendo) return;
+    if (!haySesion()) { est.errorLeer = 'Inicia sesión de administrador en «☁ Alumnos» para leer el horario.'; pintar(); return; }
+    est.leyendo = true; est.inicio = Date.now(); est.errorLeer = ''; est.archivo = file ? file.name || '' : ''; pintar(); empezarReloj();
+    leerArchivo(file).then(function (archivo) {
+      return sesion().funcion(FUNCION, { accion: 'leer', latido: true, archivo: archivo, materias: catalogoMaterias(), grupos: gruposEquipo(), notas: est.notas.trim() });
+    }).then(function (r) {
+      if (r && r.sinSesion) throw sinSesionErr();
+      if (r && r.error && !r.ok) { var e = new Error(r.mensaje || 'No se pudo leer el horario.'); e.dudas = r.dudas; throw e; }
+      if (!r || !Array.isArray(r.sesiones)) throw new Error('La respuesta no llegó completa (se cortó la conexión). Vuelve a intentar.');
+      est.borrador = r.sesiones.map(function (s) { return { dia: Number(s.dia) || 1, inicio: hhmm(s.inicio), fin: hhmm(s.fin), materia: s.materia || '', grupo: s.grupo || '', aula: s.aula || '', nueva: !!s.nueva, texto: s.materia_texto || '' }; });
+      est.dudas = (r.dudas || []).slice(0, 20); est.unidos = Number(r.unidos) || 0; est.periodo = r.periodo || '';
+      est.desdeGemini = true; est.modo = 'editar'; est.errorGuardar = '';
+    }).catch(function (e) {
+      var m = (e && e.message) || 'No se pudo leer el horario.';
+      if (/Failed to fetch|NetworkError|Load failed/i.test(m)) m = 'Se cortó la conexión con el servidor. Revisa tu internet y vuelve a intentar.';
+      if (/Not Found|\(404\)|Requested function was not found/i.test(m)) m = 'La lectura de horarios todavía no está lista en Supabase.';
+      est.errorLeer = m;
+      est.dudas = (e && e.dudas) || [];
+    }).then(function () { est.leyendo = false; pararReloj(); pintar(); });
+  }
+  function empezarReloj() { pararReloj(); reloj = setInterval(function () { var s = raiz && raiz.querySelector('#horSeg'); if (s) s.textContent = Math.round((Date.now() - est.inicio) / 1000) + ' s'; }, 1000); }
+  function pararReloj() { if (reloj) { clearInterval(reloj); reloj = null; } }
+
+  // ------------------------------------------------------------------------------------------------- editar y guardar
+  function choques(lista) {
+    var r = [];
+    for (var i = 0; i < lista.length; i++) for (var j = i + 1; j < lista.length; j++) {
+      var a = lista[i], b = lista[j];
+      if (a.dia === b.dia && a.inicio && a.fin && b.inicio && b.fin && minutos(a.inicio) < minutos(b.fin) && minutos(b.inicio) < minutos(a.fin)) r.push([i, j]);
+    }
+    return r;
+  }
+  function problemaFila(f) {
+    if (!f.materia.trim()) return 'Falta la materia.';
+    if (!claveGrupo(f.grupo)) return 'Falta el grupo.';
+    if (!f.inicio || !f.fin) return 'Falta la hora.';
+    if (minutos(f.fin) <= minutos(f.inicio)) return 'Termina antes de empezar.';
+    return '';
+  }
+  function abrirEditor() {
+    est.borrador = est.filas.map(function (f) { return Object.assign({ nueva: false, texto: '' }, f); });
+    if (!est.borrador.length) est.borrador.push({ dia: 1, inicio: '07:00', fin: '09:00', materia: catalogoMaterias()[0] || '', grupo: '', aula: '', nueva: false, texto: '' });
+    est.desdeGemini = false; est.dudas = []; est.unidos = 0; est.modo = 'editar'; est.errorGuardar = ''; pintar();
+  }
+  function guardar() {
+    if (est.guardando || !est.borrador) return;
+    var lista = est.borrador;
+    var malas = lista.map(problemaFila).filter(Boolean);
+    if (malas.length) { est.errorGuardar = 'Revisa las clases marcadas en rojo: ' + malas[0]; pintar(); return; }
+    if (choques(lista).length) { est.errorGuardar = 'Hay clases que se enciman (marcadas en rojo). Corrige la hora o quita una.'; pintar(); return; }
+    est.guardando = true; est.errorGuardar = ''; pintar();
+    rpc('horario_guardar', { p_filas: lista.map(function (f) { return { materia: f.materia.trim(), grupo: claveGrupo(f.grupo), dia: f.dia, inicio: f.inicio, fin: f.fin, aula: f.aula.trim() }; }) })
+      .then(function (r) {
+        est.modo = 'ver'; est.borrador = null; est.dudas = [];
+        aviso('Horario guardado: ' + ((r && r.guardadas) || lista.length) + ' clases a la semana.');
+        return cargar();
+      }, function (e) {
+        est.errorGuardar = esFaltaTabla(e) ? 'El horario todavía no está listo en Supabase (falta aplicar el cambio de la base de datos).' : ((e && e.message) || 'No se pudo guardar el horario.');
+      }).then(function () { est.guardando = false; pintar(); });
+  }
+  function borrarHorario() {
+    confirmar('¿Borrar tu horario? Pasar lista y Clases dejarán de usarlo hasta que cargues otro.', function () {
+      est.guardando = true; pintar();
+      rpc('horario_guardar', { p_filas: [] }).then(function () { aviso('Horario borrado.'); return cargar(); }, function (e) { aviso((e && e.message) || 'No se pudo borrar.'); })
+        .then(function () { est.guardando = false; pintar(); });
+    });
+  }
+
+  // Días sin clase: un día o un rango (hasta 60 días), con su motivo.
+  function agregarSinClase() {
+    var desde = est.nuevoDesde, hasta = est.nuevoHasta || est.nuevoDesde, motivo = est.nuevoMotivo.trim().slice(0, 120);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) { aviso('Elige la fecha.'); return; }
+    if (hasta < desde) { aviso('La fecha final es antes de la inicial.'); return; }
+    var filas = [], p = desde.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    while (filas.length < 61) { var iso = d.toISOString().slice(0, 10); if (iso > hasta) break; filas.push({ fecha: iso, motivo: motivo }); d.setUTCDate(d.getUTCDate() + 1); }
+    if (filas.length > 60) { aviso('Son demasiados días (máximo 60 a la vez).'); return; }
+    est.guardandoDia = true; pintar();
+    rest('dias_sin_clase', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: filas })
+      .then(function () { est.nuevoDesde = ''; est.nuevoHasta = ''; est.nuevoMotivo = ''; aviso(filas.length === 1 ? 'Día sin clase agregado.' : filas.length + ' días sin clase agregados.'); return cargar(); },
+        function (e) { aviso((e && e.message) || 'No se pudo guardar.'); })
+      .then(function () { est.guardandoDia = false; pintar(); });
+  }
+  function quitarSinClase(fecha) {
+    rest('dias_sin_clase?fecha=eq.' + encodeURIComponent(fecha), { method: 'DELETE' })
+      .then(function () { return cargar(); }, function (e) { aviso((e && e.message) || 'No se pudo quitar.'); });
+  }
+
+  // ------------------------------------------------------------------------------------------------- dibujo
+  function colorDe(materia) {
+    var cat = catalogoMaterias(), k = claveNombre(materia), i = cat.findIndex(function (m) { return claveNombre(m) === k; });
+    return 'hor-c' + ((i < 0 ? 0 : i) % 5);
+  }
+  function htmlSemana() {
+    var hoyDia = ((new Date().getDay() + 6) % 7) + 1, ahora = actual(new Date());
+    var dias = [1, 2, 3, 4, 5].concat([6, 7].filter(function (d) { return est.filas.some(function (f) { return f.dia === d; }); }));
+    var h = '<div class="hor-semana" style="--hor-cols:' + dias.length + '">';
+    dias.forEach(function (d) {
+      var del = est.filas.filter(function (f) { return f.dia === d; }).sort(function (a, b) { return minutos(a.inicio) - minutos(b.inicio); });
+      h += '<div class="hor-dia' + (d === hoyDia ? ' hoy' : '') + '"><h4>' + DIAS[d] + (d === hoyDia ? '<span>Hoy</span>' : '') + '</h4>';
+      if (!del.length) h += '<p class="hor-libre">Sin clases</p>';
+      del.forEach(function (f) {
+        var esAhora = ahora && ahora.dia === f.dia && ahora.inicio === f.inicio && ahora.grupo === f.grupo;
+        h += '<div class="hor-bloque ' + colorDe(f.materia) + (esAhora ? ' ahora' : '') + '"><b>' + esc(horaBonita(f.inicio)) + '–' + esc(horaBonita(f.fin)) + (esAhora ? ' <span class="hor-ahora">Ahora</span>' : '') + '</b>' +
+          '<span class="hor-mat" title="' + esc(bonito(f.materia)) + '">' + esc(corto(f.materia)) + '</span><span class="hor-det">' + esc(f.grupo) + (f.aula ? ' · ' + esc(f.aula) : '') + '</span></div>';
+      });
+      h += '</div>';
+    });
+    return h + '</div>';
+  }
+  function htmlTotales() {
+    var mats = {}, orden = [];
+    est.filas.forEach(function (f) { var k = claveNombre(f.materia) + '|' + f.grupo; if (!mats[k]) { mats[k] = { materia: f.materia, grupo: f.grupo, min: 0, n: 0 }; orden.push(k); } mats[k].min += minutos(f.fin) - minutos(f.inicio); mats[k].n++; });
+    return '<ul class="hor-totales">' + orden.map(function (k) {
+      var m = mats[k];
+      return '<li><span class="hor-punto ' + colorDe(m.materia) + '"></span><b>' + esc(bonito(m.materia)) + ' · ' + esc(m.grupo) + '</b><span>' + m.n + (m.n === 1 ? ' clase' : ' clases') + ', ' + esc(duracionTxt(m.min)) + ' a la semana</span></li>';
+    }).join('') + '</ul>';
+  }
+  function htmlSinClase() {
+    var h = '<div class="hor-sinclase"><h3>Días sin clase</h3><p class="helptext">En estas fechas Clases no pone sesiones y Pasar lista no abre grupos. Ya están los descansos oficiales; agrega vacaciones o suspensiones de la universidad.</p>';
+    if (est.sinClase.length) {
+      h += '<ul class="hor-dias">' + est.sinClase.map(function (d) {
+        return '<li><span><b>' + esc(fechaCorta(d.fecha)) + ' ' + esc(d.fecha.slice(0, 4)) + '</b>' + (d.motivo ? ' · ' + esc(d.motivo) : '') + '</span><button type="button" class="link-sutil hor-quitar-dia" data-hor-quitar-dia="' + esc(d.fecha) + '">Quitar</button></li>';
+      }).join('') + '</ul>';
+    } else h += '<p class="empty">No hay días marcados.</p>';
+    h += '<div class="hor-fila-dia"><div class="field"><label for="horDiaDesde">Desde</label><input type="date" id="horDiaDesde" value="' + esc(est.nuevoDesde) + '"></div>' +
+      '<div class="field"><label for="horDiaHasta">Hasta (opcional)</label><input type="date" id="horDiaHasta" value="' + esc(est.nuevoHasta) + '"></div>' +
+      '<div class="field hor-motivo"><label for="horDiaMotivo">Motivo</label><input type="text" id="horDiaMotivo" maxlength="120" placeholder="Ej. Vacaciones de Semana Santa" value="' + esc(est.nuevoMotivo) + '"></div>' +
+      '<button type="button" class="btn secondary" data-hor="agregarDia"' + (est.guardandoDia ? ' disabled' : '') + '>' + (est.guardandoDia ? 'Guardando…' : 'Agregar') + '</button></div>';
+    return h + '</div>';
+  }
+  function htmlEditor() {
+    var lista = est.borrador || [], cat = catalogoMaterias(), ch = choques(lista), conChoque = {};
+    ch.forEach(function (p) { conChoque[p[0]] = true; conChoque[p[1]] = true; });
+    var h = '<h2>' + (est.desdeGemini ? 'Revisa lo que entendió Gemini' : 'Editar mi horario') + '</h2>';
+    if (est.desdeGemini) {
+      h += '<p class="helptext hor-intro">Encontró ' + lista.length + (lista.length === 1 ? ' clase' : ' clases') + (est.unidos ? ' y unió ' + est.unidos + (est.unidos === 1 ? ' bloque seguido' : ' bloques seguidos') + ' de la misma clase' : '') + (est.periodo ? ' (' + esc(est.periodo) + ')' : '') + '. Corrige lo que haga falta y guarda: nada se guarda hasta que tú lo digas.</p>';
+    }
+    if (est.dudas.length) h += '<div class="hor-dudas"><b>Gemini no estuvo seguro de esto</b><ul>' + est.dudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
+    var nuevas = lista.filter(function (f) { return f.nueva; });
+    if (nuevas.length) h += '<div class="hor-dudas"><b>Materias que no están en tus programas ni en tus grupos</b><p>' + nuevas.map(function (f) { return '«' + esc(f.materia) + '»'; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + ': elige la correcta en la lista o déjala si es una materia nueva.</p></div>';
+    if (ch.length) h += '<div class="hor-error-caja">Hay ' + ch.length + (ch.length === 1 ? ' par de clases que se enciman' : ' pares de clases que se enciman') + ' (en rojo). Corrige la hora o quita una.</div>';
+    h += '<div class="hor-tabla" role="table" aria-label="Clases de la semana"><div class="hor-tr hor-th" role="row"><span>Día</span><span>Inicio</span><span>Fin</span><span>Materia</span><span>Grupo</span><span>Aula</span><span></span></div>';
+    lista.forEach(function (f, i) {
+      var prob = problemaFila(f), opciones = cat.slice();
+      if (f.materia && !opciones.some(function (m) { return claveNombre(m) === claveNombre(f.materia); })) opciones.push(f.materia);
+      h += '<div class="hor-tr' + (prob || conChoque[i] ? ' mala' : '') + '" role="row">' +
+        '<label class="hor-td"><span>Día</span><select data-hor-campo="dia" data-i="' + i + '">' + [1, 2, 3, 4, 5, 6, 7].map(function (d) { return '<option value="' + d + '"' + (f.dia === d ? ' selected' : '') + '>' + DIAS[d] + '</option>'; }).join('') + '</select></label>' +
+        '<label class="hor-td"><span>Inicio</span><input type="time" step="300" data-hor-campo="inicio" data-i="' + i + '" value="' + esc(f.inicio) + '"></label>' +
+        '<label class="hor-td"><span>Fin</span><input type="time" step="300" data-hor-campo="fin" data-i="' + i + '" value="' + esc(f.fin) + '"></label>' +
+        '<label class="hor-td hor-td-mat"><span>Materia</span><select data-hor-campo="materia" data-i="' + i + '">' + (f.materia ? '' : '<option value="">Elige…</option>') + opciones.map(function (m) { return '<option value="' + esc(m) + '"' + (claveNombre(m) === claveNombre(f.materia) ? ' selected' : '') + '>' + esc(bonito(m)) + '</option>'; }).join('') + '</select>' + (f.texto && claveNombre(f.texto) !== claveNombre(f.materia) ? '<small>En el horario: ' + esc(f.texto) + '</small>' : '') + '</label>' +
+        '<label class="hor-td"><span>Grupo</span><input type="text" maxlength="20" data-hor-campo="grupo" data-i="' + i + '" value="' + esc(f.grupo) + '" placeholder="5A"></label>' +
+        '<label class="hor-td"><span>Aula</span><input type="text" maxlength="80" data-hor-campo="aula" data-i="' + i + '" value="' + esc(f.aula) + '" placeholder="Lab. 3"></label>' +
+        '<span class="hor-td hor-td-x"><button type="button" class="hor-x" data-hor-quitar="' + i + '" aria-label="Quitar esta clase">' + ICONO.quitar + '</button></span>' +
+        (prob ? '<span class="hor-prob">' + esc(prob) + '</span>' : '') + '</div>';
+    });
+    h += '</div><button type="button" class="link-sutil hor-agregar" data-hor="agregarFila">+ Agregar clase</button>';
+    if (est.errorGuardar) h += '<p class="hor-error">' + esc(est.errorGuardar) + '</p>';
+    h += '<div class="row hor-botones"><button class="btn" data-hor="guardar"' + (est.guardando ? ' disabled' : '') + '>' + (est.guardando ? 'Guardando…' : 'Guardar horario') + '</button>' +
+      '<button class="btn secondary" data-hor="cancelar"' + (est.guardando ? ' disabled' : '') + '>Cancelar</button></div>';
+    return h;
+  }
+  function htmlVer() {
+    var h = '<h2>Mi horario' + (est.filas.length ? ' <span class="hor-cuenta">' + est.filas.length + (est.filas.length === 1 ? ' clase' : ' clases') + ' a la semana</span>' : '') + '</h2>';
+    if (!listo()) return h + '<p class="empty">Falta cargar supabase-asistencias.js.</p>';
+    if (est.sinTabla) h += '<p class="hor-error">El horario todavía no está listo en Supabase: falta aplicar el cambio de la base de datos.</p>';
+    if (est.error) h += '<p class="hor-error">' + esc(est.error) + ' <button type="button" class="link-sutil" data-hor="recargar">Reintentar</button></p>';
+    if (!haySesion()) h += '<p class="helptext">Inicia sesión en «☁ Alumnos» para cargar o cambiar tu horario.' + (est.filas.length ? ' Mientras, se ve la copia guardada en este equipo.' : '') + '</p>';
+    if (est.leyendo) {
+      h += '<div class="hor-leyendo"><span class="hor-pulso">' + ICONO.chispa + '</span><div><b>Gemini está leyendo tu horario…</b><span><span id="horSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span>' + (est.archivo ? ' · ' + esc(est.archivo) : '') + '</span></div></div>';
+    }
+    if (est.errorLeer && !est.leyendo) {
+      h += '<p class="hor-error">' + esc(est.errorLeer) + '</p>';
+      if (est.dudas.length) h += '<div class="hor-dudas"><ul>' + est.dudas.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (est.filas.length) {
+      h += htmlSemana() + htmlTotales();
+    } else if (!est.leyendo) {
+      h += '<p class="helptext hor-intro">Toma una foto o una captura de tu horario (o elige el PDF de la universidad). Gemini lo lee, lo acomoda por día y hora, y tú lo revisas antes de guardarlo. Con él, Pasar lista abre el grupo que te toca y Clases sabe la fecha y la duración de cada sesión.</p>';
+    }
+    if (haySesion()) {
+      h += '<div class="row hor-botones">' +
+        '<label class="btn hor-subir' + (est.leyendo ? ' deshabilitado' : '') + '">' + ICONO.subir + '<span>' + (est.filas.length ? 'Cargar otro horario' : 'Cargar foto o PDF') + '</span><input type="file" id="horArchivo" accept="image/*,application/pdf"' + (est.leyendo ? ' disabled' : '') + '></label>' +
+        '<button type="button" class="btn secondary" data-hor="editar"' + (est.leyendo ? ' disabled' : '') + '>' + (est.filas.length ? 'Editar' : 'Escribirlo a mano') + '</button>' +
+        '<button type="button" class="btn secondary" data-hor="verSinClase" aria-expanded="' + est.verSinClase + '">Días sin clase' + (est.sinClase.length ? ' (' + est.sinClase.length + ')' : '') + '</button></div>';
+      if (est.verNotas || est.notas) h += '<div class="field hor-notas"><label for="horNotas">Indicaciones para Gemini (opcional)</label><input type="text" id="horNotas" maxlength="600" placeholder="Ej. Lo de los martes es en el Lab. 2" value="' + esc(est.notas) + '"></div>';
+      else h += '<button type="button" class="link-sutil hor-link" data-hor="notas">+ Indicaciones para Gemini</button>';
+      h += '<p class="helptext hor-privado">A Gemini (gratis) solo va el archivo del horario y los nombres de tus materias y grupos. Google puede usarlo para mejorar sus modelos: no subas listas de alumnos.</p>';
+      if (est.filas.length) h += '<button type="button" class="link-sutil hor-borrar" data-hor="borrar">Borrar horario</button>';
+    }
+    if (est.verSinClase) h += htmlSinClase();
+    return h;
+  }
+  function pintar() {
+    if (!raiz || !raiz.isConnected) return;
+    var foco = document.activeElement && raiz.contains(document.activeElement) ? document.activeElement : null;
+    var focoSel = foco ? (foco.id ? '#' + foco.id : (foco.getAttribute('data-hor-campo') ? '[data-hor-campo="' + foco.getAttribute('data-hor-campo') + '"][data-i="' + foco.getAttribute('data-i') + '"]' : null)) : null;
+    raiz.innerHTML = est.modo === 'editar' && est.borrador ? htmlEditor() : htmlVer();
+    if (focoSel) { var f = raiz.querySelector(focoSel); if (f && f.focus) { try { f.focus(); } catch (e) { /* nada */ } } }
+  }
+
+  // ------------------------------------------------------------------------------------------------- eventos
+  function alClic(ev) {
+    var b = ev.target.closest('[data-hor],[data-hor-quitar],[data-hor-quitar-dia]');
+    if (!b || !raiz.contains(b) || b.disabled) return;
+    if (b.hasAttribute('data-hor-quitar')) { est.borrador.splice(Number(b.getAttribute('data-hor-quitar')), 1); pintar(); return; }
+    if (b.hasAttribute('data-hor-quitar-dia')) { quitarSinClase(b.getAttribute('data-hor-quitar-dia')); return; }
+    var acc = b.getAttribute('data-hor');
+    if (acc === 'editar') abrirEditor();
+    else if (acc === 'cancelar') {
+      var cerrar = function () { est.modo = 'ver'; est.borrador = null; est.dudas = []; est.errorGuardar = ''; pintar(); };
+      if (est.desdeGemini) confirmar('¿Descartar lo que leyó Gemini? No se guardó nada.', cerrar); else cerrar();
+    }
+    else if (acc === 'guardar') guardar();
+    else if (acc === 'agregarFila') {
+      var ult = est.borrador[est.borrador.length - 1];
+      est.borrador.push({ dia: ult ? ult.dia : 1, inicio: ult ? ult.fin : '07:00', fin: '', materia: ult ? ult.materia : '', grupo: ult ? ult.grupo : '', aula: ult ? ult.aula : '', nueva: false, texto: '' });
+      pintar();
+    }
+    else if (acc === 'verSinClase') { est.verSinClase = !est.verSinClase; pintar(); }
+    else if (acc === 'agregarDia') agregarSinClase();
+    else if (acc === 'notas') { est.verNotas = true; pintar(); var n = document.getElementById('horNotas'); if (n) n.focus(); }
+    else if (acc === 'borrar') borrarHorario();
+    else if (acc === 'recargar') cargar();
+  }
+  function alEscribir(ev) {
+    var t = ev.target, i = t.getAttribute('data-i'), campo = t.getAttribute('data-hor-campo');
+    if (campo && est.borrador && est.borrador[i]) {
+      var f = est.borrador[i];
+      if (campo === 'dia') f.dia = Number(t.value) || 1;
+      else if (campo === 'materia') { f.materia = t.value; f.nueva = !catalogoMaterias().some(function (m) { return claveNombre(m) === claveNombre(t.value); }); }
+      else f[campo] = t.value;
+      return;
+    }
+    if (t.id === 'horNotas') est.notas = t.value;
+    else if (t.id === 'horDiaDesde') est.nuevoDesde = t.value;
+    else if (t.id === 'horDiaHasta') est.nuevoHasta = t.value;
+    else if (t.id === 'horDiaMotivo') est.nuevoMotivo = t.value;
+  }
+  function alCambiar(ev) {
+    var t = ev.target;
+    if (t.id === 'horArchivo') { var file = t.files && t.files[0]; t.value = ''; if (file) leerConGemini(file); return; }
+    alEscribir(ev);
+    // Al terminar de editar una fila se repinta para marcar en rojo lo que esté mal.
+    if (t.getAttribute('data-hor-campo')) pintar();
+  }
+  function montarTarjeta(el) {
+    if (!el) return;
+    if (raiz !== el) {
+      raiz = el;
+      el.addEventListener('click', alClic);
+      el.addEventListener('input', alEscribir);
+      el.addEventListener('change', alCambiar);
+    }
+    pintar();
+    if (!est.cargadoUnaVez && !est.cargando && haySesion()) cargar();
+  }
+
+  leerCache();
+  // Al abrir la app: en cuanto haya sesión se trae el horario de Supabase (sin bloquear nada).
+  (function intentar(n) {
+    if (est.cargadoUnaVez || n > 20) return;
+    if (haySesion()) { cargar(); return; }
+    setTimeout(function () { intentar(n + 1); }, 1500);
+  })(0);
+
+  window.FullStatusHorario = {
+    montarTarjeta: montarTarjeta, cargar: cargar,
+    sesiones: function () { return est.filas.slice(); },
+    deMateria: deMateria, grupos: grupos, fechas: fechas, actual: actual, siguiente: siguiente,
+    sinClase: function () { return est.sinClase.slice(); },
+    claveGrupo: claveGrupo, resumenMateria: resumenMateria, textoSesion: textoSesion, fechaCorta: fechaCorta, duracionTxt: duracionTxt, horaBonita: horaBonita,
+    _estado: est
+  };
+  avisarCambio();
+})();

@@ -95,7 +95,7 @@
   ];
 
   var est = {
-    materia: '', unidad: 1, tipo: 'teoria', tema: '', duracion: 120, notas: '', verNotas: false,
+    materia: '', unidad: 1, tipo: 'teoria', tema: '', duracion: 120, notas: '', verNotas: false, sesionSel: '', grupoH: '',
     generando: false, inicio: 0, error: '',
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
@@ -161,6 +161,42 @@
     if (p && p.unidades && p.unidades.length) return p.unidades;
     return [1, 2, 3].map(function (n) { return { nombre: 'Unidad ' + n, titulo: '' }; });
   }
+  // ------------------------------------------------------------------------- horario (29/dic/2026, supabase-horario.js)
+  // Con el horario cargado, cada clase se prepara para una SESIÓN real de la unidad: su fecha, su duración y su número
+  // («Clase 3 de 9»). Las fechas salen de los días y horas del horario dentro del periodo de la unidad, sin los días sin
+  // clase. Si no hay horario (o se elige «Sin fecha»), todo funciona como antes.
+  var DIAS_L = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  var MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function hor() { return window.FullStatusHorario || null; }
+  function hoyISO() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function fechaC(iso) { var h = hor(); return iso && h ? h.fechaCorta(iso) : (iso || ''); }
+  function fechaLarga(iso) {
+    var p = String(iso || '').split('-'); if (p.length < 3) return '';
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    return DIAS_L[((d.getUTCDay() + 6) % 7) + 1] + ' ' + Number(p[2]) + ' de ' + MESES_L[Number(p[1]) - 1] + ' de ' + p[0];
+  }
+  function gruposHorario() { var h = hor(); return h && est.materia ? h.grupos(est.materia) : []; }
+  function grupoHorario() { var g = gruposHorario(); return g.length ? (g.indexOf(est.grupoH) >= 0 ? est.grupoH : g[0]) : ''; }
+  function sesionesUnidad() {
+    var h = hor(), u = unidadesActuales()[est.unidad - 1] || {}, g = grupoHorario();
+    if (!h || !g || !u.desde || !u.hasta) return [];
+    return h.fechas(est.materia, g, u.desde, u.hasta).map(function (s, i) { s.n = i + 1; s.clave = s.fecha + '|' + s.inicio; return s; });
+  }
+  function claseEnFecha(fecha) {
+    return (est.lista || []).find(function (f) { return f.fecha === fecha && clave(f.materia) === clave(est.materia); }) || null;
+  }
+  // La sesión elegida; si no se ha elegido, la próxima (desde hoy) que todavía no tiene clase preparada.
+  function sesionElegida() {
+    if (est.sesionSel === 'libre') return null;
+    var ses = sesionesUnidad();
+    if (!ses.length) return null;
+    var s = ses.find(function (x) { return x.clave === est.sesionSel; });
+    if (s) return s;
+    var hoy = hoyISO();
+    return ses.find(function (x) { return x.fecha >= hoy && !claseEnFecha(x.fecha); }) || ses.find(function (x) { return !claseEnFecha(x.fecha); }) || ses[0];
+  }
+  function duracionElegida() { var s = sesionElegida(); return s ? s.minutos : est.duracion; }
+
   function sugerencias() {
     var k = clave(est.materia), s = SUGERENCIAS.find(function (x) { return x.patron.test(k); });
     var lista = (s && s.unidades[est.unidad]) || [];
@@ -208,7 +244,7 @@
   function cargarLista() {
     if (!haySesion()) return Promise.resolve();
     est.cargandoLista = true; est.errorLista = ''; pintar();
-    return rest('clases_ia?select=id,materia,unidad,tipo,titulo,tema,duracion_min,modelo,creado_en,actualizado_en,alumno_publicada_en&order=materia.asc,unidad.asc,creado_en.asc')
+    return rest('clases_ia?select=id,materia,unidad,tipo,titulo,tema,duracion_min,modelo,creado_en,actualizado_en,alumno_publicada_en,fecha,sesion&order=materia.asc,unidad.asc,fecha.asc.nullslast,creado_en.asc')
       .then(function (filas) { est.lista = Array.isArray(filas) ? filas : []; }, function (e) { est.errorLista = (e && e.message) || 'No se pudieron leer tus clases.'; })
       .then(function () { est.cargandoLista = false; pintar(); });
   }
@@ -219,7 +255,9 @@
     if (!est.tema.trim()) { est.error = 'Escribe el tema de la clase o toca una sugerencia.'; pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); return; }
     var siga = function () {
       var u = unidadesActuales()[est.unidad - 1] || {};
-      var meta = { materia: est.materia, unidad: est.unidad, unidad_titulo: u.titulo || '', tipo: est.tipo, tema: est.tema.trim(), duracion_min: est.duracion, notas: est.notas.trim() };
+      var s = sesionElegida(), ses = s ? sesionesUnidad() : [];
+      var meta = { materia: est.materia, unidad: est.unidad, unidad_titulo: u.titulo || '', tipo: est.tipo, tema: est.tema.trim(), duracion_min: duracionElegida(), notas: est.notas.trim() };
+      if (s) { meta.fecha = s.fecha; meta.sesion = s.n; meta.total_sesiones = ses.length; meta.hora = s.inicio + '–' + s.fin; meta.aula = s.aula || ''; meta.grupo = s.grupo; meta.fecha_texto = fechaLarga(s.fecha); }
       est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
       funcion(Object.assign({ accion: 'generar' }, meta)).then(function (r) {
         est.clase = r.clase; est.meta = meta; est.id = null; est.guardada = false; est.modelo = r.modelo || ''; est.ajustes = [];
@@ -301,7 +339,8 @@
       materia: m.materia || est.materia, unidad: Number(m.unidad) || est.unidad, tipo: est.clase.tipo === 'practica' ? 'practica' : 'teoria',
       titulo: String(est.clase.titulo || m.tema || 'Clase').slice(0, 200), tema: m.tema || null,
       duracion_min: Math.max(10, Math.min(600, Number(est.clase.duracion_min) || Number(m.duracion_min) || 60)),
-      contenido: est.clase, ajustes: est.ajustes || [], modelo: est.modelo || null
+      contenido: est.clase, ajustes: est.ajustes || [], modelo: est.modelo || null,
+      fecha: m.fecha || null, sesion: Number(m.sesion) || null
     };
     est.guardando = true; pintar();
     var listo = false;
@@ -413,6 +452,7 @@
         if (!f) { aviso('Esa clase ya no existe.'); return cargarLista(); }
         est.clase = f.contenido; est.id = f.id; est.guardada = true; est.modelo = f.modelo || ''; est.ajustes = Array.isArray(f.ajustes) ? f.ajustes : [];
         est.meta = { materia: f.materia, unidad: f.unidad, unidad_titulo: (unidadDe(f.materia, f.unidad) || {}).titulo || '', tipo: f.tipo, tema: f.tema || f.titulo, duracion_min: f.duracion_min, notas: '' };
+        if (f.fecha) { est.meta.fecha = String(f.fecha).slice(0, 10); est.meta.sesion = f.sesion || null; est.meta.fecha_texto = fechaLarga(est.meta.fecha); }
         est.verAjuste = false; est.error = ''; est.revision = null;
         est.pub = null; est.publicadaEn = f.alumno_publicada_en || null; est.publicadaGrupos = Array.isArray(f.alumno_grupos) ? f.alumno_grupos : []; est.alumnoGuardado = f.alumno || null;
         guardarBorrador(); pintar();
@@ -584,6 +624,7 @@
       '<button type="button" data-tipo="practica" aria-pressed="' + (est.tipo === 'practica') + '"' + (est.tipo === 'practica' ? ' class="act"' : '') + '>Práctica</button></div>';
     h += '<div class="field"><label for="clsMateria">Materia</label><select id="clsMateria">' + opMat + '</select></div>';
     h += '<div class="field"><label for="clsUnidad">Unidad</label><select id="clsUnidad">' + opUni + '</select></div>';
+    h += htmlSesionHorario();
     h += '<div class="field"><label for="clsTema">Tema</label><input type="text" id="clsTema" maxlength="300" value="' + esc(est.tema) + '" placeholder="' + (est.tipo === 'practica' ? 'Ej. P1 Arranque-paro con autoretención' : 'Ej. Ciclo de scan del PLC') + '"></div>';
     if (sug.length) {
       // Se ven 4; las demás con «+ N más» (en el celular 12 sugerencias empujaban el botón hasta abajo).
@@ -594,9 +635,14 @@
         return '<button type="button" class="cls-sug-b' + (i === elegida ? ' act' : '') + '" data-sug="' + i + '">' + esc(s.t) + '</button>';
       }).join('') + (verTodas ? '' : '<button type="button" class="cls-sug-mas" data-acc="verTodas">+ ' + (sug.length - 4) + ' más</button>') + '</div>';
     }
-    h += '<div class="field"><span class="cls-etq">Duración</span><div class="cls-seg cls-dur" role="group" aria-label="Duración">' + [60, 120, 180].map(function (m) {
-      return '<button type="button" data-dur="' + m + '" aria-pressed="' + (est.duracion === m) + '"' + (est.duracion === m ? ' class="act"' : '') + '>' + duracionTxt(m) + '</button>';
-    }).join('') + '</div></div>';
+    var sElegida = sesionElegida();
+    if (sElegida) {
+      h += '<p class="cls-dur-hor"><span class="cls-etq">Duración</span><b>' + esc(duracionTxt(sElegida.minutos)) + '</b> según tu horario</p>';
+    } else {
+      h += '<div class="field"><span class="cls-etq">Duración</span><div class="cls-seg cls-dur" role="group" aria-label="Duración">' + [60, 120, 180].map(function (m) {
+        return '<button type="button" data-dur="' + m + '" aria-pressed="' + (est.duracion === m) + '"' + (est.duracion === m ? ' class="act"' : '') + '>' + duracionTxt(m) + '</button>';
+      }).join('') + '</div></div>';
+    }
     if (est.verNotas || est.notas) {
       h += '<div class="field"><label for="clsNotas">Indicaciones para Gemini (opcional)</label><textarea id="clsNotas" rows="3" maxlength="1500" placeholder="Ej. Mis alumnos ya vieron el arranque-paro; incluye un reto extra para los que terminen antes.">' + esc(est.notas) + '</textarea></div>';
     } else {
@@ -612,6 +658,32 @@
         (est.ia.estado === 'si' && est.ia.origen === 'app' ? ' <button class="link-sutil cls-link" data-acc="cambiarClave">Cambiar clave</button>' : '') + '</p>';
     }
     return h + '</div>';
+  }
+
+  function htmlSesionHorario() {
+    var h = hor();
+    if (!h) return '';
+    var grupos = gruposHorario(), u = unidadesActuales()[est.unidad - 1] || {};
+    if (!grupos.length) {
+      return h.sesiones().length ? '<p class="cls-nota cls-ses-res">Esta materia no está en tu horario: elige la duración a mano.</p>' : '';
+    }
+    var out = '';
+    if (grupos.length > 1) {
+      out += '<div class="field"><label for="clsGrupoH">Grupo</label><select id="clsGrupoH">' + grupos.map(function (g) {
+        return '<option value="' + esc(g) + '"' + (g === grupoHorario() ? ' selected' : '') + '>' + esc(g) + '</option>';
+      }).join('') + '</select></div>';
+    }
+    var ses = sesionesUnidad();
+    if (!ses.length) {
+      return out + '<p class="cls-nota cls-ses-res">' + (u.desde ? 'Tu horario no tiene clases de esta materia en esta unidad (' + esc(fechaC(u.desde)) + ' al ' + esc(fechaC(u.hasta)) + ').' : 'Esta unidad no tiene fechas: elige la duración a mano.') + '</p>';
+    }
+    var elegida = sesionElegida(), total = ses.reduce(function (t, s) { return t + s.minutos; }, 0);
+    out += '<div class="field"><label for="clsSesion">Sesión</label><select id="clsSesion">' + ses.map(function (s) {
+      var ya = claseEnFecha(s.fecha);
+      return '<option value="' + esc(s.clave) + '"' + (elegida && elegida.clave === s.clave ? ' selected' : '') + '>Clase ' + s.n + ' · ' + esc(fechaC(s.fecha)) + ' · ' + esc(h.horaBonita(s.inicio)) + '–' + esc(h.horaBonita(s.fin)) + ' (' + esc(duracionTxt(s.minutos)) + ')' + (ya ? ' · ya preparada' : '') + '</option>';
+    }).join('') + '<option value="libre"' + (est.sesionSel === 'libre' ? ' selected' : '') + '>Sin fecha (elegir la duración)</option></select></div>';
+    out += '<p class="cls-nota cls-ses-res">' + esc(u.nombre || ('Unidad ' + est.unidad)) + ': ' + ses.length + (ses.length === 1 ? ' clase' : ' clases') + ' en tu horario (' + esc(duracionTxt(total)) + '), del ' + esc(fechaC(ses[0].fecha)) + ' al ' + esc(fechaC(ses[ses.length - 1].fecha)) + '.' + (elegida && elegida.aula ? ' Lugar: ' + esc(elegida.aula) + '.' : '') + '</p>';
+    return out;
   }
 
   function htmlMias() {
@@ -631,7 +703,8 @@
       h += '<div class="cls-items">' + g.filas.map(function (f) {
         var act = est.id && String(est.id) === String(f.id);
         return '<button type="button" class="cls-item' + (act ? ' act' : '') + '" data-abrir="' + esc(f.id) + '">' + chipTipo(f.tipo) +
-          '<span class="cls-it-tit">' + esc(f.titulo) + (f.alumno_publicada_en ? '<span class="cls-it-pub">Publicada</span>' : '') + '</span><span class="cls-it-dur">' + esc(duracionTxt(f.duracion_min)) + '</span></button>';
+          '<span class="cls-it-tit">' + esc(f.titulo) + (f.alumno_publicada_en ? '<span class="cls-it-pub">Publicada</span>' : '') + '</span>' +
+          '<span class="cls-it-dur">' + (f.fecha ? '<span class="cls-it-fecha">' + (f.sesion ? 'Clase ' + esc(f.sesion) + ' · ' : '') + esc(fechaC(String(f.fecha).slice(0, 10))) + '</span>' : '') + esc(duracionTxt(f.duracion_min)) + '</span></button>';
       }).join('') + '</div>';
     });
     return h + '</div>';
@@ -763,7 +836,7 @@
         '<p class="cls-nota">Revísala siempre antes de usarla: Gemini puede equivocarse con datos técnicos. Lo dudoso lo marca en «Verifica antes de la clase».</p></div>';
     }
     var h = '<article class="card cls-clase">';
-    h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + (est.publicadaEn ? '<span class="cls-tipo t-pub">Publicada para alumnos</span>' : '') + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
+    h += '<header class="cls-cab"><div class="cls-cab-l">' + chipTipo(c.tipo) + (est.publicadaEn ? '<span class="cls-tipo t-pub">Publicada para alumnos</span>' : '') + '<span class="cls-meta">' + (m.materia ? esc(bonito(m.materia)) + ' · ' : '') + 'Unidad ' + esc(m.unidad || '') + (m.sesion ? ' · Clase ' + esc(m.sesion) : '') + (m.fecha ? ' · ' + esc(fechaC(m.fecha)) : '') + ' · ' + esc(duracionTxt(c.duracion_min)) + '</span></div>' +
       '<h2>' + esc(c.titulo) + '</h2>' + (c.objetivo ? '<p class="cls-obj"><span>Objetivo</span>' + esc(c.objetivo) + '</p>' : '') + (c.resumen ? '<p class="cls-res">' + esc(c.resumen) + '</p>' : '') + '</header>';
     h += '<div class="cls-acciones">' +
       (est.guardada ? '<span class="cls-guardada">' + ICONO.palomita + 'Guardada</span>' : '<button class="btn cls-guardar" data-acc="guardar"' + (est.guardando || est.generando ? ' disabled' : '') + '>' + (est.guardando ? 'Guardando…' : (est.id ? 'Guardar cambios' : 'Guardar')) + '</button>') +
@@ -910,8 +983,10 @@
   }
   function alCambiar(ev) {
     var t = ev.target;
-    if (t.id === 'clsMateria') { est.materia = t.value; est.unidad = 1; est.verTodas = false; guardarBorrador(); pintar(); }
-    else if (t.id === 'clsUnidad') { est.unidad = Number(t.value) || 1; est.verTodas = false; guardarBorrador(); pintar(); }
+    if (t.id === 'clsMateria') { est.materia = t.value; est.unidad = 1; est.verTodas = false; est.sesionSel = ''; est.grupoH = ''; guardarBorrador(); pintar(); }
+    else if (t.id === 'clsUnidad') { est.unidad = Number(t.value) || 1; est.verTodas = false; est.sesionSel = ''; guardarBorrador(); pintar(); }
+    else if (t.id === 'clsSesion') { est.sesionSel = t.value; pintar(); }
+    else if (t.id === 'clsGrupoH') { est.grupoH = t.value; est.sesionSel = ''; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-grupo')) { est.pub.grupos[t.getAttribute('data-pub-grupo')] = t.checked; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-mat')) { est.pub.mat[Number(t.getAttribute('data-pub-mat'))] = t.checked; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-inc')) { est.pub[t.getAttribute('data-pub-inc')] = t.checked; pintar(); }
@@ -955,5 +1030,7 @@
     }
   }
 
-  window.FullStatusClases = { montar: montar, _estado: est, _ajustar: ajustar, _textoPlano: textoPlano, _quitarRespuestas: quitarRespuestas, _versionAlumno: versionAlumno };
+  window.addEventListener('fullstatus:horario', function () { if (raiz && raiz.isConnected) pintar(); });
+
+  window.FullStatusClases = { montar: montar, _sesionElegida: sesionElegida, _estado: est, _ajustar: ajustar, _textoPlano: textoPlano, _quitarRespuestas: quitarRespuestas, _versionAlumno: versionAlumno };
 })();

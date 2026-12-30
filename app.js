@@ -650,10 +650,24 @@
     document.querySelectorAll("nav.tabs button").forEach(function(b){ b.classList.toggle("active", b.dataset.tab === tab); });
     render();
   }
+  window.addEventListener("fullstatus:horario", function(){
+    if(currentTab === "pasar") render();
+    else if(currentTab === "grupos"){
+      var a = document.activeElement, panel = document.getElementById("panelContent");
+      var escribiendo = a && panel && panel.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+      if(!escribiendo) render();
+    }
+  });
   function render(){
     var panel = document.getElementById("panelContent");
     state.grupos.forEach(ordenarEstudiantes);
-    if(currentTab === "grupos") panel.innerHTML = renderGrupos();
+    if(currentTab === "grupos"){
+      panel.innerHTML = renderGrupos();
+      // PRISMAL MESH (29/dic/2026): «Mi horario» la dibuja supabase-horario.js dentro de su tarjeta.
+      var cardHor = document.getElementById("cardHorario");
+      if(cardHor && window.FullStatusHorario) window.FullStatusHorario.montarTarjeta(cardHor);
+      else if(cardHor) cardHor.innerHTML = '<h2>Mi horario</h2><p class="empty">Falta cargar supabase-horario.js (revisa index.html).</p>';
+    }
     else if(currentTab === "pasar") panel.innerHTML = renderPasar();
     else if(currentTab === "calificaciones"){ panel.innerHTML = renderCalificaciones(); setTimeout(function(){ aplicarOficialesAutomatico(false); }, 0); }
     else if(currentTab === "resultados") panel.innerHTML = renderResultados();
@@ -845,6 +859,7 @@
       html += '<button class="btn secondary" id="btnAgregarVarios">Agregar todos</button>';
       html += "</div>";
     }
+    html += '<div class="card hor-card" id="cardHorario"></div>';
     html += htmlMaterias();
     html += htmlCicloEscolar();
     return html;
@@ -953,7 +968,43 @@
   // PASAR LISTA (modo tarjeta)
   // =========================================================
 
+  // PRISMAL MESH (29/dic/2026): PASAR LISTA AUTOMÁTICO con el horario (supabase-horario.js). Al abrir Pasar lista con la
+  // fecha de hoy, si a esta hora te toca una clase (desde 10 min antes hasta que termina), se abre el grupo de esa clase.
+  // Se hace UNA vez por clase: si después eliges otro grupo, se respeta. El aviso dice qué grupo se abrió.
+  var avisoHorario = null;
+  function grupoDeSesionHorario(s){
+    var H = window.FullStatusHorario, kg = H.claveGrupo(s.grupo), km = claveTexto(s.materia);
+    var cand = state.grupos.filter(function(g){ return H.claveGrupo(g.grupoBase || g.nombre) === kg; });
+    var mismaMateria = cand.filter(function(g){ var pm = programaDeMateria(s.materia); return claveTexto(g.materia) === km || (pm && programaDeMateria(g.materia) === pm); });
+    return (mismaMateria.length ? mismaMateria : cand)[0] || null;
+  }
+  function horarioAutoGrupo(){
+    var H = window.FullStatusHorario;
+    if(!H || pasarFecha !== todayISO() || !state.grupos.length) return;
+    var s = H.actual(new Date());
+    if(!s) return;
+    var marca = todayISO() + "|" + s.dia + "|" + s.inicio + "|" + s.grupo;
+    var ya = null;
+    try { ya = sessionStorage.getItem("fsHorarioAuto"); } catch(e){}
+    if(ya === marca) return;
+    try { sessionStorage.setItem("fsHorarioAuto", marca); } catch(e){}
+    var g = grupoDeSesionHorario(s);
+    if(!g || g.id === state.grupoActivoId) return;
+    state.grupoActivoId = g.id;
+    pasarIndex = null; pasarViewMode = "card"; pasarSegundaLista = null; pasarSegundaIndex = null;
+    histUnidad = ""; calUnidad = ""; calEtapa = "ordinario";
+    saveState(false);
+    avisoHorario = {grupoId: g.id, marca: marca, texto: "Te toca " + g.nombre + " · " + (bonitoMateria(s.materia)) + " de " + H.horaBonita(s.inicio) + " a " + H.horaBonita(s.fin) + (s.aula ? " (" + s.aula + ")" : "") + ": se abrió su lista."};
+  }
+  function bonitoMateria(t){
+    var chicas = {de:1, del:1, la:1, las:1, los:1, el:1, y:1, e:1, en:1, a:1};
+    return String(t || "").toLowerCase().split(/\s+/).map(function(p, i){
+      if(/^(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/.test(p)) return p.toUpperCase();
+      return i > 0 && chicas[p] ? p : p.charAt(0).toUpperCase() + p.slice(1);
+    }).join(" ");
+  }
   function renderPasar(){
+    horarioAutoGrupo();
     var g = grupoActivo();
     if(!g) return htmlSinGrupos();
     if(g.estudiantes.length === 0) return '<div class="card"><p class="empty">"'+esc(g.nombre)+'" todavía no tiene estudiantes. Agrégalos en la pestaña "Grupos".</p></div>';
@@ -966,6 +1017,11 @@
     }
 
     var html = '<div class="card">';
+    if(avisoHorario && avisoHorario.grupoId === g.id && pasarFecha === todayISO()){
+      var sAhora = window.FullStatusHorario && window.FullStatusHorario.actual(new Date());
+      if(sAhora && avisoHorario.marca === todayISO() + "|" + sAhora.dia + "|" + sAhora.inicio + "|" + sAhora.grupo) html += '<p class="hor-aviso-lista">' + esc(avisoHorario.texto) + '</p>';
+      else avisoHorario = null;
+    }
     html += '<div class="row" style="justify-content:space-between;">';
     html += '<div class="field" style="margin-bottom:0;"><label for="inputFechaLista">Fecha</label><input type="date" id="inputFechaLista" value="'+pasarFecha+'"></div>';
     var conSellos = sellosActivos(g);
@@ -3578,7 +3634,7 @@
       var m = (g.materia || "").trim(), k = claveTexto(m);
       if(!m || vistos[k] || programaDeMateria(m)) return;
       vistos[k] = true;
-      lista.push({materia: m, unidades: (g.unidades || []).map(function(u, i){ return {nombre: u.nombre || ("Unidad " + (i + 1)), titulo: u.titulo || ""}; })});
+      lista.push({materia: m, unidades: (g.unidades || []).map(function(u, i){ return {nombre: u.nombre || ("Unidad " + (i + 1)), titulo: u.titulo || "", desde: u.desde || "", hasta: u.hasta || ""}; })});
     });
     return lista;
   };
@@ -3591,6 +3647,10 @@
       return (prog && pg === prog) || (k && claveTexto(g.materia || "") === k);
     }).map(function(g){ return {nombre: String(g.grupoBase || g.nombre || "").trim(), materia: g.materia || ""}; })
       .filter(function(g){ return g.nombre; });
+  };
+  // PRISMAL MESH (29/dic/2026): grupos del equipo (supabase-horario.js le manda a Gemini sus nombres; nunca alumnos).
+  window.FullStatusGrupos = function(){
+    return state.grupos.map(function(g){ return {id: g.id, nombre: g.nombre || "", grupoBase: g.grupoBase || "", materia: g.materia || ""}; });
   };
   window.FullStatusUI = {
     confirmar: function(mensaje, si, no, opciones){ confirmar(mensaje, si, no, opciones); },
@@ -5177,6 +5237,14 @@
           h += '<p class="helptext" style="margin-top:0;">' + (m.unidades ? m.unidades + (m.unidades === 1 ? ' unidad' : ' unidades') + ' en Supabase. ' : '') +
                'Sin programa cargado: las unidades y sus fechas se ponen en cada grupo (Historial → Unidades y periodos).</p>';
         }
+        var hor = window.FullStatusHorario ? window.FullStatusHorario.resumenMateria(m.nombre) : null;
+        h += '<h4>Horario</h4>';
+        if(hor && hor.length){
+          h += '<ul class="mat-grupos">' + hor.map(function(x){
+            return '<li><b>' + esc(x.grupo) + '</b> <span class="helptext">' + esc(x.texto) + ' · ' + esc(window.FullStatusHorario.duracionTxt(x.minutos)) + ' a la semana' +
+              (x.sesiones[0] && x.sesiones[0].aula ? ' · ' + esc(x.sesiones[0].aula) : '') + '</span></li>';
+          }).join('') + '</ul>';
+        } else h += '<p class="helptext" style="margin-top:0;">No está en tu horario. Cárgalo en «Mi horario».</p>';
         h += '<h4>Grupos</h4>';
         if(!m.grupos.length) h += '<p class="helptext" style="margin-top:0;">Ningún grupo de este equipo la lleva todavía.</p>';
         else {

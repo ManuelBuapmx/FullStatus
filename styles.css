@@ -1045,3 +1045,99 @@ html.vista-celular .cls-lec{order:4;}
 .mat-archivadas .mat-nombre{color:var(--ink-soft);}
 .mat-etiqueta-arch{background:#EEF0F4;color:var(--ink-soft);}
 .mat-archivar{color:#B42328;font-size:.85rem;padding:0;}
+
+/* PRISMAL MESH (29/dic/2026): MI HORARIO (Grupos), aviso en Pasar lista y sesiones en Clases. Colores por materia: tinta,
+   lápiz, verde, morado y naranja de la paleta de asistencia. */
+.hor-card h2{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;}
+.hor-cuenta{font-size:.82rem;font-weight:500;color:var(--ink-soft);}
+.hor-intro{margin-top:0;}
+.hor-error{color:#B42328;font-size:.9rem;}
+.hor-error-caja{background:#FDECEC;border:1.5px solid #F3B7B9;color:#8F1D22;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:.9rem;}
+.hor-dudas{background:#FFF1E3;border:1.5px solid #F6C79A;color:#7A3E00;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:.88rem;}
+.hor-dudas ul{margin:6px 0 0;padding-left:20px;line-height:1.45;}
+.hor-dudas p{margin:6px 0 0;}
+.hor-botones{margin-top:14px;flex-wrap:wrap;gap:8px;}
+.hor-subir{display:inline-flex;align-items:center;gap:8px;cursor:pointer;position:relative;background:var(--brand-primary);color:var(--accent-ink);border:none;padding:10px 16px;min-height:44px;border-radius:var(--radius);font-size:0.94rem;font-weight:600;}
+.hor-subir input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;}
+.hor-subir.deshabilitado{opacity:.55;pointer-events:none;}
+.hor-subir:focus-within{outline:2px solid var(--accent);outline-offset:2px;}
+.hor-link,.hor-borrar{display:block;margin-top:10px;font-size:.86rem;padding:0;}
+.hor-borrar{color:#B42328;}
+.hor-notas{margin-top:12px;}
+.hor-notas input{width:100%;}
+.hor-privado{margin-top:10px;font-size:.78rem;}
+.hor-leyendo{display:flex;align-items:center;gap:12px;background:var(--accent-soft);border-radius:14px;padding:12px 14px;margin:10px 0;}
+.hor-leyendo div{display:flex;flex-direction:column;gap:2px;}
+.hor-leyendo span span,.hor-leyendo div > span{font-size:.82rem;color:var(--accent-texto);}
+.hor-pulso{display:inline-flex;width:36px;height:36px;border-radius:50%;background:var(--brand-accent);color:var(--brand-primary);align-items:center;justify-content:center;animation:horPulso 1.4s ease-in-out infinite;}
+@keyframes horPulso{0%,100%{transform:scale(1);}50%{transform:scale(1.12);}}
+@media (prefers-reduced-motion:reduce){.hor-pulso{animation:none;}}
+
+/* Semana: una columna por día (en el celular, uno debajo de otro). */
+.hor-semana{display:grid;grid-template-columns:repeat(var(--hor-cols,5),minmax(0,1fr));gap:8px;margin-top:12px;}
+.hor-dia{background:var(--bg);border-radius:14px;padding:8px;min-width:0;}
+.hor-dia h4{margin:2px 4px 8px;font-size:.84rem;display:flex;align-items:center;gap:6px;}
+.hor-dia h4 span{font-size:.68rem;font-weight:700;background:var(--brand-primary);color:#fff;border-radius:99px;padding:1px 7px;}
+.hor-dia.hoy{background:var(--accent-soft);}
+.hor-libre{margin:4px;font-size:.78rem;color:var(--ink-soft);}
+.hor-bloque{background:#fff;border-left:4px solid var(--hor-color,var(--brand-primary));border-radius:10px;padding:7px 9px;margin-bottom:6px;display:flex;flex-direction:column;gap:2px;font-size:.8rem;min-width:0;}
+.hor-bloque b{font-size:.84rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.hor-mat{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hor-det{color:var(--ink-soft);overflow-wrap:anywhere;}
+.hor-bloque.ahora{box-shadow:0 0 0 2px var(--brand-primary);}
+.hor-ahora{font-size:.66rem;background:var(--presente);color:#fff;border-radius:99px;padding:1px 7px;}
+.hor-c0{--hor-color:#1C1A33;} .hor-c1{--hor-color:#E0A800;} .hor-c2{--hor-color:#1E9A55;} .hor-c3{--hor-color:#7357F0;} .hor-c4{--hor-color:#EE8420;}
+.hor-totales{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:.86rem;}
+.hor-totales li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.hor-totales li span:last-child{color:var(--ink-soft);}
+.hor-punto{width:10px;height:10px;border-radius:50%;background:var(--hor-color);flex:0 0 auto;}
+
+/* Editor: una fila por clase (en el celular, cada clase es una tarjeta). */
+.hor-tabla{display:flex;flex-direction:column;gap:6px;margin-top:10px;}
+.hor-tr{display:grid;grid-template-columns:130px 100px 100px minmax(160px,1fr) 80px minmax(100px,.6fr) 40px;gap:8px;align-items:start;padding:8px;border-radius:12px;border:1.5px solid var(--line);}
+.hor-th{border:0;padding:0 8px;font-size:.76rem;color:var(--ink-soft);font-weight:600;}
+.hor-tr.mala{border-color:#E0464B;background:#FFF6F6;}
+.hor-td{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.hor-td > span{display:none;font-size:.74rem;color:var(--ink-soft);}
+.hor-td select,.hor-td input{width:100%;min-height:40px;}
+.hor-td small{font-size:.72rem;color:var(--ink-soft);}
+.hor-x{border:0;background:none;color:var(--ink-soft);width:40px;height:40px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}
+.hor-x:hover{background:#FDECEC;color:#B42328;}
+.hor-prob{grid-column:1 / -1;color:#B42328;font-size:.8rem;}
+.hor-agregar{margin-top:10px;padding:0;}
+
+/* Días sin clase */
+.hor-sinclase{border-top:1px solid var(--line);margin-top:16px;padding-top:12px;}
+.hor-sinclase h3{margin:0 0 4px;font-size:1rem;}
+.hor-dias{list-style:none;margin:8px 0;padding:0;}
+.hor-dias li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:.88rem;}
+.hor-quitar-dia{color:#B42328;font-size:.82rem;padding:0;}
+.hor-fila-dia{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:8px;}
+.hor-fila-dia .field{margin-bottom:0;}
+.hor-motivo{flex:1;min-width:180px;}
+.hor-motivo input{width:100%;}
+
+/* Pasar lista: aviso de que se abrió el grupo que toca */
+.hor-aviso-lista{background:var(--accent-soft);color:var(--accent-texto);border-radius:12px;padding:9px 12px;margin:0 0 12px;font-size:.88rem;font-weight:600;}
+
+@media (max-width:900px){
+  .hor-semana{grid-template-columns:1fr;}
+  .hor-th{display:none;}
+  .hor-tr{grid-template-columns:1fr 1fr;}
+  .hor-td > span{display:block;}
+  .hor-td-mat{grid-column:1 / -1;}
+  .hor-td-x{grid-column:1 / -1;justify-self:end;}
+  .hor-td:first-child{grid-column:1 / -1;}
+}
+html.vista-celular .hor-semana{grid-template-columns:1fr;}
+html.vista-celular .hor-th{display:none;}
+html.vista-celular .hor-tr{grid-template-columns:1fr 1fr;}
+html.vista-celular .hor-td > span{display:block;}
+html.vista-celular .hor-td-mat{grid-column:1 / -1;}
+html.vista-celular .hor-td-x{grid-column:1 / -1;justify-self:end;}
+html.vista-celular .hor-td:first-child{grid-column:1 / -1;}
+/* Clases con el horario (29/dic/2026) */
+.cls-dur-hor{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0 14px;font-size:.92rem;}
+.cls-dur-hor .cls-etq{margin:0;}
+.cls-ses-res{margin:-4px 0 12px;}
+.cls-it-fecha{display:block;font-size:.74rem;color:var(--ink-soft);white-space:nowrap;}
