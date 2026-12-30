@@ -84,8 +84,14 @@ function startLocalServer() {
     });
   });
 
-  server.listen(PORT, "localhost");
-  return server;
+  // Si otra copia de FullStatus ya usa el puerto (por ejemplo, la versión instalada abierta mientras se abre la de
+  // FullStatus.bat), esta ventana mostraría las páginas de la otra copia, que pueden ser viejas (29/dic/2026). Por eso
+  // la ventana se abre solo cuando el servidor de ESTA copia está escuchando.
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.once("listening", () => resolve(server));
+    server.listen(PORT, "localhost");
+  });
 }
 
 // Secretos del equipo (sesión de Supabase que se mantiene sola): se guardan CIFRADOS con el almacén del sistema
@@ -289,9 +295,21 @@ function createWindow() {
   window.loadURL(`http://localhost:${PORT}`);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
-  startLocalServer();
+  try {
+    await startLocalServer();
+  } catch (e) {
+    if (e && e.code === "EADDRINUSE") {
+      dialog.showErrorBox("FullStatus ya está abierto",
+        "Hay otra copia de FullStatus abierta (puede ser la versión instalada o la de FullStatus.bat).\n\n" +
+        "Ciérrala por completo y vuelve a abrir esta. Si se abrieran las dos, esta ventana mostraría la versión de la otra.");
+    } else {
+      dialog.showErrorBox("FullStatus no pudo iniciar", "No se pudo abrir el servidor interno: " + ((e && e.message) || e));
+    }
+    app.exit(1);
+    return;
+  }
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
