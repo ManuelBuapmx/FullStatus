@@ -115,10 +115,11 @@ Pestaña **Exámenes** (`supabase-examenes.js`; `app.js` solo la llama desde `re
 | Archivo | Descripción |
 |---|---|
 | `index.html`, `styles.css`, `app.js` | Aplicación (interfaz y lógica) |
-| `supabase-asistencias.js` | Publica asistencias y unidades en Supabase (RPC `publicar_asistencias`), guarda la sesión de administrador y expone `window.FullStatusSupabase` (`rpc`, `rest`, `abrir`, `haySesion`) |
+| `supabase-asistencias.js` | Publica asistencias y unidades en Supabase (RPC `publicar_asistencias`), guarda la sesión de administrador y expone `window.FullStatusSupabase` (`rpc`, `rest`, `funcion`, `subirImagen`, `abrir`, `haySesion`) |
 | `supabase-calificaciones.js` | Publica las calificaciones por unidad (RPC `publicar_calificaciones`) |
 | `supabase-examenes.js` | Pestaña Exámenes: analiza el script pegado y sube el examen a Supabase (ver "Exámenes") |
 | `supabase-clases.js` | Pestaña Clases: prepara clases de teoría y práctica con Gemini y las guarda en `clases_ia` (ver "Clases con IA") |
+| `visual-clase.js` | Material visual de las clases: lee, revisa, limpia y dibuja el JSON de Gemini (comparador, glosario, diagrama, bornes del equipo). Es el mismo código que va dentro del `index.html` de FullStatus Student (ver "Material visual") |
 | `supabase-horario.js` | Grupos → «Mi horario»: carga el horario del profesor (foto o PDF leído con Gemini), lo revisa, lo guarda y lo comparte con Pasar lista, Clases y Materias (ver "Mi horario") |
 | `supabase/functions/ia-clases/` | Función Edge que arma la clase con Gemini (gratis) |
 | `supabase/functions/ia-horario/` | Función Edge que lee el horario (foto o PDF) con Gemini y lo acomoda |
@@ -192,6 +193,18 @@ Pedido del 25/dic/2026: «vamos a crear un apartado para teoría y prácticas pa
   - **El hilo del curso:** se le manda el resumen de las clases que el profesor ya guardó de la misma materia en la unidad anterior y en esta (título, logro, temas, entrega y cómo cerró; hasta 14), con reglas: no volver a explicar desde cero, no adelantar, retomar lo pendiente (por ejemplo, la revisión del diagnóstico) y usar los mismos nombres y forma de trabajo. Al ajustar se excluye la clase que se ajusta (`clase_id`).
   - La respuesta trae `revision: {corregidas, pendientes, lecciones, hilo}` y la clase lo muestra arriba de «Verifica»: en naranja **«esto no quedó bien»** con lo pendiente, en verde plegado **«Gemini corrigió N errores antes de entregártela»**, o «Pasó la revisión automática sin errores», más «Gemini tomó en cuenta N lecciones y siguió el hilo de N clases que ya guardaste». Al abrir una clase guardada no se muestra (la revisión es de la última respuesta de Gemini).
   - **Tabla `ia_lecciones`:** `codigo` (único; nulo en las del profesor), `materia` (nula = todas), `texto` (3 a 600), `origen` (`revision`/`profesor`), `veces`, `activa`, `creado_en`, `actualizado_en` (trigger). RLS: solo `soy_admin()`; `anon` sin permisos. `ia_leccion_registrar` es `security invoker` (la protege el RLS). Si la tabla no existiera, la clase se prepara igual y la tarjeta dice que la memoria no está lista.
+
+### Material visual de cada clase (desde el 31/dic/2026)
+
+Pedido: «¿Y el JSON dónde lo cargo o cómo?». El profesor le pide a Gemini material visual para sus alumnos y Gemini le da un JSON con `bloques`. En **Clases**, cada clase tiene el botón **«Material visual»** (junto a «Para alumnos»), en Windows y en el APK:
+
+- **Pegar y revisar:** se pega el JSON (al pegarlo se revisa solo; también con «Revisar»). «Copiar formato para Gemini» copia un pedido con el formato exacto que la app lee y el tema de la clase. La revisión (`FullStatusVisual.leer`) acepta el texto como lo da Gemini (con ```json, texto antes o después, comas colgantes, saltos de renglón dentro de un texto, `\'`), y si el texto se **cortó** rescata los bloques completos y avisa cuál quedó a medias. Avisa también de tipos que la app no sabe mostrar, bornes sin foto y que los voltajes y bornes se revisen con el manual. Debajo se ve **«Así lo van a ver»**.
+- **Bloques:** `comparador_tabs` (dos pestañas `lado_a`/`lado_b` con resumen, puntos y ejemplo, y `tabla_rapida`; en pantalla angosta la tabla va por renglón), `glosario_cards` (tarjetas con ícono y filtro por categoría), `diagrama_interactivo` (SVG con partes `<g data-zona>`: al tocar una parte o su botón se marca y se explica con `zonas[].descripcion` y `detalle_extra`) y `hotspot_hardware` (puntos numerados sobre la foto del equipo, con detalle y «Precaución»; sin foto el alumno ve la lista de puntos).
+- **Guardar:** «Guardar material» (o «Guardar clase y material» si la clase no estaba guardada) guarda el material ya revisado y limpio en `clases_ia.visual`. Si la clase está publicada, también se actualiza `alumno.visual` y sus alumnos lo ven en ese momento; si no, lo ven al publicarla («Para alumnos» lo muestra en «Qué incluye»). «Cambiar JSON» y «Quitar de la clase» (pide confirmación).
+- **Foto del equipo y puntos:** ya guardado, cada bloque de bornes tiene «Subir foto del equipo». La foto se achica en el equipo (lado mayor de 1600 px, JPG) y se sube a Supabase Storage, bucket público **`clases-visual`** (solo imágenes de hasta 3 MB; solo `soy_admin()` sube, reemplaza o borra; no hay política de lectura, así que nadie puede listar el bucket). Luego se elige un punto y se toca su lugar en la foto; se guarda solo al dejar de mover (1.2 s).
+- **Seguridad:** el SVG viene de Gemini y la app del alumno tiene el puente con Android. `visual-clase.js` nunca lo mete con `innerHTML`: lo vuelve a construir etiqueta por etiqueta con una lista cerrada de etiquetas y atributos (sin `<script>`, eventos `on…`, `<style>`, `<image>`, `<foreignObject>`, animaciones, enlaces, `url()` de fuera ni `data:`) y todo el texto va con `textContent`. Se limpia al guardar y **otra vez al dibujar** en la app del alumno. Las imágenes solo se aceptan con `https://`.
+- **El mismo código en las dos apps:** `visual-clase.js` se copia dentro del `index.html` de FullStatus Student entre las marcas `VISUAL-CLASE` (ahí la página se carga con `loadDataWithBaseURL`, así que un `<script src>` relativo no serviría). Si cambias uno, copia el otro.
+- **Supabase:** columna `clases_ia.visual` (jsonb, objeto de hasta 400 KB; `authenticated` puede escribirla, el RLS de `clases_ia` la deja solo al administrador) y el bucket `clases-visual` con sus 3 políticas. `mis_clases` no cambió: el material va dentro de `alumno`.
 
 ## Mi horario (desde el 29/dic/2026)
 
@@ -300,6 +313,12 @@ Mismo estilo que la app del alumno (FullStatus Student): **tinta violeta oscura 
 Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asistencia (se guarda como `1` con una nota en la celda).
 
 ## Historial de cambios
+
+### 2026-12-31 23:55 (México) — Clases: material visual de Gemini para los alumnos (Supabase, Windows, APK y Student)
+
+- **Pedido:** «¿Y el JSON dónde lo cargo o cómo?» y el JSON que le dio Gemini para la Unidad 1 de PLC (comparador «Lógica cableada vs. PLC», glosario, diagrama del ciclo de escaneo y bornes del LOGO!).
+- **Cambio:** botón «Material visual» en cada clase (ver "Material visual de cada clase"). Archivo nuevo `visual-clase.js` (cargado en `index.html` y en la lista de `electron-main.cjs`); `supabase-clases.js` (panel, guardar, quitar, foto, puntos, `versionAlumno` con `visual` solo si hay material); `supabase-asistencias.js` (`subirImagen`); `styles.css` (`.vis-*`, `.cls-vis*`). Supabase: migración `clases_material_visual` (columna `clases_ia.visual` y bucket `clases-visual`). FullStatus Student: el mismo módulo dentro de `index.html` y la clase muestra el material después de «Lo que vas a lograr».
+- **Pruebas:** `modulo_test.js` (29 OK: el JSON completo da 4 bloques, el que se cortó rescata 2 y nombra el diagrama; texto sucio; SVG con scripts, eventos, estilos, imágenes y enlaces queda limpio y no corre nada; tocar pestañas, filtro, zonas y puntos; el formato para Gemini se lee), `admin_test.js` (Windows y celular: pegar, revisar, guardar, publicar, subir foto, acomodar puntos, abrir otra vez, cambiar, quitar, copiar formato) y `alumno_test.js` en la app del alumno (material con código metido no corre nada). En Supabase, con transacción revertida: el admin guarda el material y sube al bucket; una lista en lugar de objeto se rechaza; `anon` no sube ni lista. Las pruebas anteriores de Clases, «Para alumnos», horario, calendario, experiencia y servidor de Windows: todo bien.
 
 ### 2026-12-31 23:05 (México) — Clases: plan de sesiones de la Unidad 1 de PLC (Windows y APK)
 

@@ -22,7 +22,8 @@ function startLocalServer() {
   // Solo se sirven los archivos de la interfaz: nada de .git, package.json, node_modules ni el resto de la carpeta.
   const archivosFijos = [
     "index.html", "styles.css", "app.js", "actualizador.js", "FullStatus.png", "FS.png",
-    "supabase-asistencias.js", "supabase-calificaciones.js", "supabase-examenes.js", "supabase-clases.js"
+    "supabase-asistencias.js", "supabase-calificaciones.js", "supabase-examenes.js", "supabase-clases.js",
+    "supabase-horario.js", "visual-clase.js"
   ];
   const carpetasPublicas = new Set(["vendor", "fonts"]);
   // Además, los scripts, estilos e imágenes de la raíz que carga index.html (29/dic/2026: supabase-clases.js no estaba en

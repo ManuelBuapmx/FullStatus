@@ -592,6 +592,24 @@
       try { datos = texto ? JSON.parse(texto) : null; } catch (e) { /* respuesta sin JSON */ }
       if (!resp.ok) throw new Error((datos && (datos.message || datos.hint)) || 'Error en ' + ruta + ' (' + resp.status + ')');
       return datos;
+    },
+    // PRISMAL MESH (31/dic/2026): sube una imagen a Supabase Storage (la usa supabase-clases.js para la foto del equipo
+    // del material visual). Solo la cuenta de administrador puede subir (políticas de storage.objects). Devuelve
+    // { url } con el enlace público, o { sinSesion: true } si no hay sesión.
+    subirImagen: async function (bucket, ruta, archivo) {
+      const token = await obtenerToken();
+      if (!token) return { sinSesion: true };
+      const camino = String(ruta).split('/').map(encodeURIComponent).join('/');
+      const resp = await fetch(SUPABASE_URL + '/storage/v1/object/' + encodeURIComponent(bucket) + '/' + camino, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token, 'Content-Type': archivo.type || 'image/jpeg', 'x-upsert': 'false' },
+        body: archivo
+      });
+      if (!resp.ok) {
+        const datos = await resp.json().catch(function () { return {}; });
+        throw new Error(datos.message || datos.error || ('No se pudo subir la foto (' + resp.status + ')'));
+      }
+      return { url: SUPABASE_URL + '/storage/v1/object/public/' + encodeURIComponent(bucket) + '/' + camino };
     }
   };
 })();

@@ -12,6 +12,8 @@
    - La generación la hace la función de Supabase «ia-clases» (la clave de Gemini nunca llega a la app). La clave se
      pega una vez aquí mismo (queda cifrada en Supabase Vault, RPC ia_clave_gemini_guardar) o en los secretos de
      Supabase como GEMINI_API_KEY.
+   - Material visual (31/dic/2026): el JSON que Gemini le da al profesor (comparador, glosario, diagrama y bornes del
+     equipo) se pega en «Material visual» de cada clase; lo lee, limpia y dibuja window.FullStatusVisual (visual-clase.js).
    - Usa window.FullStatusSupabase (supabase-asistencias.js) y, de app.js, window.FullStatusProgramasMateria y
      window.FullStatusUI (confirmar / aviso). Debe cargarse después de los dos. */
 (function () {
@@ -120,6 +122,7 @@
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
     pub: null, publicadaEn: null, publicadaGrupos: [], alumnoGuardado: null,
+    visual: null, vis: null,
     revision: null, recordar: 'no', lecciones: null, errorLecciones: '', nuevaLeccion: '', nuevaAlcance: 'materia', verLecciones: false,
     lista: null, cargandoLista: false, errorLista: '',
     ia: { estado: '?', origen: null, verCampo: false, guardando: false, error: '', sinRpc: false },
@@ -264,7 +267,8 @@
       localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
         materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, temaPlan: est.temaPlan, notas: est.notas,
         clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes,
-        publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado, revision: est.revision
+        publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado, revision: est.revision,
+        visual: est.visual
       }));
     } catch (e) { /* sin espacio: no es grave */ }
   }
@@ -279,6 +283,7 @@
         est.clase = b.clase; est.meta = b.meta || null; est.id = b.id || null; est.guardada = !!b.guardada; est.ajustes = Array.isArray(b.ajustes) ? b.ajustes : [];
         est.publicadaEn = b.publicadaEn || null; est.publicadaGrupos = Array.isArray(b.publicadaGrupos) ? b.publicadaGrupos : []; est.alumnoGuardado = b.alumnoGuardado || null;
         est.revision = b.revision && typeof b.revision === 'object' ? b.revision : null;
+        est.visual = b.visual && typeof b.visual === 'object' ? b.visual : null;
       }
     } catch (e) { /* borrador dañado: se ignora */ }
   }
@@ -323,7 +328,7 @@
       est.generando = true; est.inicio = Date.now(); est.error = ''; pintar(); empezarReloj();
       funcion(Object.assign({ accion: 'generar' }, meta)).then(function (r) {
         est.clase = r.clase; est.meta = meta; est.id = null; est.guardada = false; est.modelo = r.modelo || ''; est.ajustes = [];
-        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
+        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; est.visual = null; est.vis = null;
         est.verAjuste = false; est.ajuste = '';
         est.revision = r.revision || null;
         guardarBorrador();
@@ -465,7 +470,7 @@
       return q.texto ? { titulo: x.titulo || 'Hoja', contenido: q.texto } : null;
     }).filter(Boolean);
     var act = c.actividad && (c.actividad.instrucciones || c.actividad.entregable) ? c.actividad : null;
-    return {
+    var v = {
       v: 1, titulo: c.titulo || '', tipo: c.tipo === 'practica' ? 'practica' : 'teoria', unidad: Number(m.unidad) || 1, duracion_min: Number(c.duracion_min) || null,
       resumen: c.resumen || '', lograras: c.objetivo || '', mensaje: String(p.mensaje || '').trim(),
       actividad: p.actividad && act ? { instrucciones: act.instrucciones || '', entregable: act.entregable || '' } : null,
@@ -473,7 +478,121 @@
       cotejo: p.cotejo ? (c.lista_cotejo || []).map(function (x) { return { criterio: x.criterio, puntos: Number(x.puntos) || 0 }; }) : [],
       repaso: p.repaso ? (c.preguntas_cierre || []).slice(0, 12) : []
     };
+    // El material visual siempre va (es para ellos); se quita en «Material visual».
+    if (tieneVisual()) v.visual = est.visual;
+    return v;
   }
+  // ------------------------------------------------------------------------------------- material visual
+  // PRISMAL MESH (31/dic/2026): «¿Y el JSON dónde lo cargo o cómo?». El profesor pega el JSON que le dio Gemini
+  // (comparador, glosario, diagrama y bornes del equipo); visual-clase.js lo revisa, lo limpia y lo dibuja. Se guarda en
+  // clases_ia.visual y, si la clase ya está publicada, también en alumno.visual para que sus alumnos lo vean en ese
+  // momento. La foto del equipo (bornes) va a Supabase Storage (bucket «clases-visual»: solo el admin sube).
+  function FV() { return window.FullStatusVisual || null; }
+  function tieneVisual() { return !!(est.visual && Array.isArray(est.visual.bloques) && est.visual.bloques.length); }
+  function visNuevo(editando) { return { editando: !!editando, texto: '', r: null, guardando: false, subiendo: '' }; }
+  function abrirVisual() {
+    est.vis = visNuevo(!tieneVisual()); pintar();
+    var panel = document.getElementById('clsVis');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function textoVisual() { var t = document.getElementById('clsVisTxt'); if (t && est.vis) est.vis.texto = t.value; return est.vis ? est.vis.texto : ''; }
+  function revisarVisual() {
+    if (!est.vis || !FV()) return;
+    est.vis.r = FV().leer(textoVisual()); pintar();
+    var ir = raiz && raiz.querySelector('#clsVis .cls-vis-res');
+    if (ir && ir.scrollIntoView) ir.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  // El material y, si la clase está publicada, la versión del alumno con el mismo material (así lo ven sin volver a publicar).
+  function patchVisual(doc) {
+    var cuerpo = { visual: doc };
+    if (est.publicadaEn && est.alumnoGuardado) {
+      var a = Object.assign({}, est.alumnoGuardado);
+      if (doc) a.visual = doc; else delete a.visual;
+      cuerpo.alumno = a;
+    }
+    return rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: cuerpo }).then(function (filas) {
+      var f = Array.isArray(filas) ? filas[0] : null;
+      if (!f) throw new Error('No se encontró la clase. Ábrela otra vez desde «Mis clases».');
+      est.visual = doc; if (cuerpo.alumno) est.alumnoGuardado = cuerpo.alumno;
+      guardarBorrador();
+      return !!cuerpo.alumno;
+    });
+  }
+  function guardarVisual() {
+    var v = est.vis;
+    if (!v || v.guardando || !est.clase || !FV()) return;
+    var r = FV().leer(textoVisual());
+    v.r = r;
+    if (!r.doc) { pintar(); return; }
+    var siga = function () {
+      v.guardando = true; pintar();
+      patchVisual(r.doc).then(function (publicada) {
+        est.vis = visNuevo(false);
+        aviso(publicada ? 'Material guardado: tus alumnos ya lo ven en esta clase.' : 'Material guardado. Tus alumnos lo verán cuando publiques la clase en «Para alumnos».');
+      }).catch(function (e) { v.guardando = false; aviso((e && e.message) || 'No se pudo guardar el material.'); }).then(pintar);
+    };
+    if (!est.id || !est.guardada) guardar().then(function (ok) { if (ok) siga(); });
+    else siga();
+  }
+  function quitarVisual() {
+    if (!est.id || !tieneVisual()) return;
+    confirmar('¿Quitar el material visual de esta clase?' + (est.publicadaEn ? ' Tus alumnos dejan de verlo.' : ''), function () {
+      patchVisual(null).then(function () { est.vis = null; aviso('Material quitado de la clase.'); }, function (e) { aviso((e && e.message) || 'No se pudo quitar el material.'); }).then(pintar);
+    });
+  }
+  function bloqueVisual(id) { return tieneVisual() ? est.visual.bloques.filter(function (b) { return b.id === id; })[0] || null : null; }
+  // Acomodar puntos de los bornes: cada toque mueve el punto en pantalla y se guarda solo al dejar de mover (1.2 s).
+  var relojPuntos = null;
+  function alMoverPunto(idBloque, numero, x, y) {
+    var b = bloqueVisual(idBloque), p = b && (b.puntos || []).filter(function (k) { return k.numero === numero; })[0];
+    if (!p) return;
+    p.x = x; p.y = y; guardarBorrador();
+    estadoPuntos('Sin guardar…');
+    clearTimeout(relojPuntos);
+    relojPuntos = setTimeout(function () {
+      estadoPuntos('Guardando…');
+      patchVisual(est.visual).then(function (pub) { estadoPuntos(pub ? 'Guardado: tus alumnos ya lo ven así.' : 'Guardado.'); },
+        function (e) { estadoPuntos('No se guardó. Toca otra vez el punto para reintentar.'); aviso((e && e.message) || 'No se pudo guardar el lugar de los puntos.'); });
+    }, 1200);
+  }
+  function estadoPuntos(t) { Array.prototype.forEach.call(raiz ? raiz.querySelectorAll('.cls-vis-estado') : [], function (e) { e.textContent = t; }); }
+  // La foto se achica en el equipo (lado mayor de 1600 px, JPG) antes de subirla: pesa poco para los celulares de los alumnos.
+  function reducirFoto(archivo) {
+    return new Promise(function (ok, mal) {
+      if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(archivo.type || '') && !/\.(jpe?g|png|webp)$/i.test(archivo.name || '')) { mal(new Error('Elige una foto (JPG o PNG).')); return; }
+      var u = URL.createObjectURL(archivo), im = new Image();
+      im.onload = function () {
+        var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.max(1, Math.round(im.naturalWidth * k)), h = Math.max(1, Math.round(im.naturalHeight * k));
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h; c.getContext('2d').drawImage(im, 0, 0, w, h);
+        URL.revokeObjectURL(u);
+        c.toBlob(function (b) { if (b) ok({ blob: b, aspecto: w / h }); else mal(new Error('No se pudo preparar la foto.')); }, 'image/jpeg', 0.82);
+      };
+      im.onerror = function () { URL.revokeObjectURL(u); mal(new Error('No se pudo abrir esa foto. Prueba con otra (JPG o PNG).')); };
+      im.src = u;
+    });
+  }
+  function subirFoto(idBloque, archivo) {
+    if (!est.id || !bloqueVisual(idBloque) || !est.vis || est.vis.subiendo) return;
+    est.vis.subiendo = idBloque; pintar();
+    reducirFoto(archivo).then(function (f) {
+      var ruta = 'clases/' + est.id + '/' + idBloque.replace(/[^\w-]/g, '-') + '-' + Date.now() + '.jpg';
+      return sesion().subirImagen('clases-visual', ruta, f.blob).then(function (r) {
+        if (r && r.sinSesion) throw sinSesionErr();
+        var doc = JSON.parse(JSON.stringify(est.visual)), b = doc.bloques.filter(function (k) { return k.id === idBloque; })[0];
+        b.imagen_url = r.url; b.aspect_ratio = Math.round(f.aspecto * 1000) / 1000;
+        return patchVisual(doc);
+      });
+    }).then(function () { aviso('Foto guardada. Ahora acomoda los puntos: elige uno y toca su lugar en la foto.'); },
+      function (e) { aviso((e && e.message) || 'No se pudo subir la foto.'); })
+      .then(function () { if (est.vis) est.vis.subiendo = ''; pintar(); });
+  }
+  function copiarFormatoVisual() {
+    if (!FV()) return;
+    var m = est.meta || {};
+    copiar(FV().formatoGemini(m.tema || (est.clase && est.clase.titulo) || '', bonito(m.materia || est.materia)), 'Formato copiado. Pégalo en Gemini: así el JSON sale como la app lo lee.');
+  }
+
   function publicar() {
     if (!est.clase || !est.pub || est.pub.publicando) return;
     var siga = function () {
@@ -517,6 +636,7 @@
         if (f.fecha) { est.meta.fecha = String(f.fecha).slice(0, 10); est.meta.sesion = f.sesion || null; est.meta.fecha_texto = fechaLarga(est.meta.fecha); }
         est.verAjuste = false; est.error = ''; est.revision = null;
         est.pub = null; est.publicadaEn = f.alumno_publicada_en || null; est.publicadaGrupos = Array.isArray(f.alumno_grupos) ? f.alumno_grupos : []; est.alumnoGuardado = f.alumno || null;
+        est.visual = f.visual && typeof f.visual === 'object' ? f.visual : null; est.vis = null;
         guardarBorrador(); pintar();
         var res = document.getElementById('clsResultado');
         if (res && document.documentElement.classList.contains('vista-celular')) res.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -535,14 +655,14 @@
     confirmar('¿Eliminar «' + titulo + '» de tus clases? No se puede deshacer.', function () {
       rest('clases_ia?id=eq.' + encodeURIComponent(est.id), { method: 'DELETE' }).then(function () {
         est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.revision = null;
-        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null;
+        est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; est.visual = null; est.vis = null;
         guardarBorrador(); aviso('Clase eliminada.');
         return cargarLista();
       }, function (e) { aviso((e && e.message) || 'No se pudo eliminar.'); }).then(pintar);
     }, { seguro: true });
   }
   function nueva() {
-    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; est.revision = null; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
+    var siga = function () { est.clase = null; est.id = null; est.guardada = false; est.meta = null; est.ajustes = []; est.error = ''; est.pub = null; est.publicadaEn = null; est.publicadaGrupos = []; est.alumnoGuardado = null; est.revision = null; est.visual = null; est.vis = null; guardarBorrador(); pintar(); var t = document.getElementById('clsTema'); if (t) t.focus(); };
     if (est.clase && !est.guardada) confirmar('La clase en pantalla no está guardada. ¿Empezar otra?', siga);
     else siga();
   }
@@ -837,6 +957,7 @@
     (v.hojas || []).forEach(function (x) { h += '<p class="cls-alu-et">' + esc(x.titulo) + '</p><div class="cls-mat-txt">' + esc(x.contenido) + '</div>'; });
     if (v.cotejo && v.cotejo.length) h += '<p class="cls-alu-et">Cómo te van a evaluar</p>' + ul(v.cotejo.map(function (x) { return x.criterio + ' · ' + x.puntos + ' pts'; }));
     if (v.repaso && v.repaso.length) h += '<p class="cls-alu-et">Para repasar</p>' + ul(v.repaso);
+    if (v.visual) h += '<p class="cls-alu-et">Material visual</p><div class="cls-vis-prev" data-vis-prev="publicar"></div>';
     return h + '</div>';
   }
   function htmlPublicar() {
@@ -858,6 +979,7 @@
     });
     if ((c.lista_cotejo || []).length) h += marca('cotejo', 'Lista de cotejo (cómo los vas a evaluar)');
     if ((c.preguntas_cierre || []).length) h += marca('repaso', 'Preguntas para repasar');
+    if (tieneVisual()) h += '<label class="fijo"><input type="checkbox" checked disabled><span class="cls-pub-txt"><span>Material visual</span><span class="cls-pub-sin">' + esc(FV() ? FV().resumen(est.visual) : '') + '</span></span></label>';
     h += '</div><div class="field"><label for="clsPubMsg">Mensaje para el grupo (opcional)</label><textarea id="clsPubMsg" rows="2" maxlength="500" placeholder="Ej. Traigan su laptop con LOGO!Soft instalado.">' + esc(p.mensaje) + '</textarea></div>';
     h += '<p class="cls-etq">Así la van a ver</p>' + htmlVistaAlumno(versionAlumno());
     h += '<div class="cls-pub-bot"><button class="btn cls-guardar" data-acc="publicar"' + (p.publicando ? ' disabled' : '') + '>' +
@@ -865,6 +987,51 @@
       (est.publicadaEn ? '<button class="btn secondary" data-acc="despublicar">Dejar de publicar</button>' : '') +
       '<button class="btn secondary" data-acc="cerrarPub">Cerrar</button></div></div>';
     return h;
+  }
+
+  // Panel «Material visual»: pegar el JSON de Gemini, revisarlo, verlo como el alumno y guardarlo; ya guardado, la foto
+  // del equipo y el acomodo de los puntos de los bornes.
+  function htmlVisual() {
+    var v = est.vis, h = '<div class="cls-vis" id="clsVis"><h3>Material visual para tus alumnos</h3>';
+    if (!FV()) return h + '<p class="cls-error">Falta cargar visual-clase.js. Actualiza FullStatus.</p><div class="cls-pub-bot"><button class="btn secondary" data-acc="visCerrar">Cerrar</button></div></div>';
+    if (tieneVisual() && !v.editando) {
+      h += '<p class="cls-nota">' + esc(FV().resumen(est.visual)) + '. ' + (est.publicadaEn ? 'Tus alumnos ya lo ven en esta clase.' : 'Tus alumnos lo verán cuando publiques la clase en «Para alumnos».') + '</p>';
+      est.visual.bloques.filter(function (b) { return b.tipo === 'hotspot_hardware'; }).forEach(function (b) {
+        var sube = v.subiendo === b.id;
+        h += '<div class="cls-vis-foto"><div><b>' + esc(b.titulo) + '</b><span>' + (b.imagen_url ? 'Elige un punto y toca su lugar en la foto. Se guarda solo.' : 'Falta la foto del equipo. Mientras, tus alumnos ven la lista de puntos.') + '</span>' +
+          (b.imagen_url ? '<span class="cls-vis-estado" aria-live="polite"></span>' : '') + '</div>' +
+          '<label class="btn hor-subir' + (b.imagen_url ? ' hor-subir-sec' : '') + (sube ? ' deshabilitado' : '') + '"><span>' + (sube ? 'Subiendo foto…' : (b.imagen_url ? 'Cambiar foto' : 'Subir foto del equipo')) + '</span>' +
+          '<input type="file" accept="image/*" data-vis-foto="' + esc(b.id) + '"' + (sube ? ' disabled' : '') + '></label></div>';
+      });
+      h += '<p class="cls-etq">Así lo van a ver</p><div class="cls-vis-prev" data-vis-prev="guardado"></div>';
+      h += '<div class="cls-pub-bot"><button class="btn secondary" data-acc="visCambiar">Cambiar JSON</button><button class="btn secondary" data-acc="visQuitar">Quitar de la clase</button><button class="btn secondary" data-acc="visCerrar">Cerrar</button></div>';
+      return h + '</div>';
+    }
+    h += '<p class="cls-nota">Pega el JSON que te dio Gemini (comparador, glosario, diagrama o bornes del equipo). Tus alumnos lo ven dentro de esta clase en su app.</p>' +
+      '<div class="field"><label for="clsVisTxt">JSON de Gemini</label><textarea id="clsVisTxt" class="cls-vis-txt" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="' + esc('{ "version": 1, "bloques": [ … ] }') + '">' + esc(v.texto) + '</textarea></div>' +
+      '<div class="cls-pub-bot"><button class="btn" data-acc="visRevisar">Revisar</button><button class="btn secondary" data-acc="visFormato">Copiar formato para Gemini</button>' +
+      '<button class="btn secondary" data-acc="' + (tieneVisual() ? 'visCancelar">Cancelar' : 'visCerrar">Cerrar') + '</button></div>';
+    var r = v.r;
+    if (r) {
+      h += '<div class="cls-vis-res">';
+      if (r.error) h += '<p class="cls-error">' + esc(r.error) + '</p>';
+      if (r.avisos && r.avisos.length) h += '<ul class="cls-vis-avisos">' + r.avisos.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>';
+      if (r.doc) {
+        h += '<p class="cls-etq">Así lo van a ver · ' + esc(FV().resumen(r.doc)) + '</p><div class="cls-vis-prev" data-vis-prev="revisado"></div>' +
+          '<div class="cls-pub-bot"><button class="btn cls-guardar" data-acc="visGuardar"' + (v.guardando || est.guardando ? ' disabled' : '') + '>' +
+          (v.guardando || est.guardando ? 'Guardando…' : (est.id && est.guardada ? 'Guardar material' : 'Guardar clase y material')) + '</button></div>';
+      }
+      h += '</div>';
+    }
+    return h + '</div>';
+  }
+  function montarVistas() {
+    if (!FV() || !raiz) return;
+    Array.prototype.forEach.call(raiz.querySelectorAll('[data-vis-prev]'), function (c) {
+      var cual = c.getAttribute('data-vis-prev'), doc = cual === 'revisado' ? (est.vis && est.vis.r && est.vis.r.doc) : est.visual;
+      if (!doc) return;
+      try { c.appendChild(FV().dibujar(doc, cual === 'publicar' ? {} : { plantilla: true, editar: cual === 'guardado', alMover: alMoverPunto })); } catch (e) { c.textContent = 'No se pudo mostrar la vista previa.'; }
+    });
   }
 
   // Guion de la clase: la ruta (minuto de inicio y fin de cada momento) y cada momento con sus pasos.
@@ -915,8 +1082,10 @@
       '<button class="btn secondary" data-acc="verAjuste"' + (est.generando ? ' disabled' : '') + '>Ajustar</button>' +
       '<button class="btn secondary" data-acc="copiar">Copiar</button>' +
       '<button class="btn secondary" data-acc="nueva">Nueva</button>' +
-      '<button class="btn secondary cls-para-alu" data-acc="verPub"' + (est.generando ? ' disabled' : '') + '>' + (est.publicadaEn ? 'Para alumnos (publicada)' : 'Para alumnos') + '</button></div>';
+      '<button class="btn secondary cls-para-alu" data-acc="verPub"' + (est.generando ? ' disabled' : '') + '>' + (est.publicadaEn ? 'Para alumnos (publicada)' : 'Para alumnos') + '</button>' +
+      '<button class="btn secondary cls-vis-b" data-acc="verVisual"' + (est.generando ? ' disabled' : '') + '>' + (tieneVisual() ? 'Material visual (' + est.visual.bloques.length + ')' : 'Material visual') + '</button></div>';
     if (est.pub && !est.generando) h += htmlPublicar();
+    if (est.vis && !est.generando) h += htmlVisual();
     if (est.generando) h += '<p class="cls-ajustando">' + ICONO.chispa + 'Gemini está aplicando el cambio… <span id="clsSeg">' + Math.round((Date.now() - est.inicio) / 1000) + ' s</span></p>';
     else if (est.verAjuste) {
       h += '<div class="cls-ajuste"><label for="clsAjuste">¿Qué le cambio?</label>' +
@@ -992,6 +1161,7 @@
     if (!haySesion()) { raiz.innerHTML = htmlSesion(); return; }
     if (!est.generando) aplicarPlan();
     raiz.innerHTML = '<div class="cls-grid"><div class="cls-izq">' + htmlFormulario() + htmlMias() + htmlLecciones() + '</div><div class="cls-der" id="clsResultado">' + htmlClase() + '</div></div>';
+    montarVistas();
     if (idFoco) {
       var el = document.getElementById(idFoco);
       if (el) { el.focus(); if (sel && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* nada */ } } }
@@ -1045,6 +1215,14 @@
     else if (acc === 'cerrarPub') { est.pub = null; pintar(); }
     else if (acc === 'publicar') publicar();
     else if (acc === 'despublicar') despublicar();
+    else if (acc === 'verVisual') abrirVisual();
+    else if (acc === 'visRevisar') revisarVisual();
+    else if (acc === 'visGuardar') guardarVisual();
+    else if (acc === 'visFormato') copiarFormatoVisual();
+    else if (acc === 'visCambiar') { est.vis = visNuevo(true); pintar(); var tv = document.getElementById('clsVisTxt'); if (tv) tv.focus(); }
+    else if (acc === 'visCancelar') { est.vis = visNuevo(false); pintar(); }
+    else if (acc === 'visQuitar') quitarVisual();
+    else if (acc === 'visCerrar') { est.vis = null; pintar(); }
     else if (acc === 'guardarClave') guardarClaveIA();
     else if (acc === 'cambiarClave') { est.ia.verCampo = true; est.ia.error = ''; pintar(); }
     else if (acc === 'cancelarClave') { est.ia.verCampo = false; est.ia.error = ''; pintar(); }
@@ -1059,6 +1237,7 @@
     else if (t.id === 'clsAjuste') est.ajuste = t.value;
     else if (t.id === 'clsPubMsg' && est.pub) est.pub.mensaje = t.value;
     else if (t.id === 'clsLeccion') est.nuevaLeccion = t.value;
+    else if (t.id === 'clsVisTxt' && est.vis) { est.vis.texto = t.value; if (ev.inputType === 'insertFromPaste' && t.value.trim()) revisarVisual(); }
   }
   function alCambiar(ev) {
     var t = ev.target;
@@ -1070,6 +1249,7 @@
     else if (est.pub && t.hasAttribute('data-pub-mat')) { est.pub.mat[Number(t.getAttribute('data-pub-mat'))] = t.checked; pintar(); }
     else if (est.pub && t.hasAttribute('data-pub-inc')) { est.pub[t.getAttribute('data-pub-inc')] = t.checked; pintar(); }
     else if (est.pub && t.id === 'clsPubMsg') { est.pub.mensaje = t.value; pintar(); }
+    else if (t.hasAttribute('data-vis-foto')) { var fv = t.files && t.files[0]; t.value = ''; if (fv) subirFoto(t.getAttribute('data-vis-foto'), fv); }
     else if (t.id === 'clsRecordar') est.recordar = t.value;
     else if (t.id === 'clsLeccionAlcance') est.nuevaAlcance = t.value;
   }
