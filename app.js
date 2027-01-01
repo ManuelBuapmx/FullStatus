@@ -1829,22 +1829,48 @@
   // PRISMAL MESH (21/dic/2026): UNIDADES DEL PROGRAMA POR MATERIA. «Esta es la materia, dala de alta junto con sus unidades»
   // (programa E-CLP-2, F-DA-01-PA-LIC-61.1): un grupo de Controladores Lógicos de Programación recibe solo sus 3 unidades
   // en cuanto se le escribe la materia (o con el botón de Unidades y periodos si no tiene ninguna). Fechas acordadas con el
-  // profesor a partir de las horas del programa (21, 42 y 42 h a 7 h por semana) desde el 4/ene/2027. Los alumnos los agrega él.
+  // profesor a partir de las horas del programa (21, 42 y 42 h a 7 h por semana). Los alumnos los agrega él.
+  // PRISMAL MESH (31/dic/2026): fechas rehechas con el CALENDARIO ESCOLAR 2026–2027 de UTTECAM y el horario real del profesor.
+  // El cuatrimestre empieza el jueves 7/ene (4–6 de enero son vacaciones), hay vacaciones del 22/mar al 2/abr, el 28/abr es el
+  // límite de captura de calificaciones ordinarias (con el remedial de la última unidad) y el 29–30/abr son extraordinarios.
+  // PLC (martes 2 h, miércoles 3 h, viernes 2 h) tiene 98 h contra 105 del programa: se respetan las 21 h de la Unidad 1 y
+  // las 42 h de la Unidad 2, y la Unidad 3 queda con 35 h.
   var PROGRAMAS_MATERIA = [
     {patron: /controladores logicos/, materia: "CONTROLADORES LÓGICOS DE PROGRAMACIÓN", unidades: [
-      {nombre: "Unidad 1", titulo: "Fundamentos de los Controladores Lógicos Programables (PLC)", desde: "2027-01-04", hasta: "2027-01-22"},
-      {nombre: "Unidad 2", titulo: "Programación de los PLC", desde: "2027-01-25", hasta: "2027-03-05"},
-      {nombre: "Unidad 3", titulo: "Aplicaciones PLCs en procesos industriales", desde: "2027-03-08", hasta: "2027-04-16"}
+      {nombre: "Unidad 1", titulo: "Fundamentos de los Controladores Lógicos Programables (PLC)", desde: "2027-01-07", hasta: "2027-01-27"},
+      {nombre: "Unidad 2", titulo: "Programación de los PLC", desde: "2027-01-28", hasta: "2027-03-10"},
+      {nombre: "Unidad 3", titulo: "Aplicaciones PLCs en procesos industriales", desde: "2027-03-11", hasta: "2027-04-28"}
     ]},
     // PRISMAL MESH (22/dic/2026): programa oficial B-CDI-1 (2.° cuatrimestre, 6 h/semana, 90 h: 25 + 20 + 20 + 25).
-    // Mismo cuatrimestre que PLC (4/ene al 16/abr/2027, 15 semanas) repartido en semanas completas: 4 + 4 + 3 + 4.
+    // 31/dic/2026: con el calendario escolar y el horario real (martes, miércoles y viernes, 2 h cada día) quedan 84 h; se
+    // reparten en proporción al programa, por sesiones: 24 + 18 + 20 + 22 h. La Unidad 3 cierra antes de Semana Santa.
     {patron: /calculo diferencial/, materia: "CÁLCULO DIFERENCIAL", unidades: [
-      {nombre: "Unidad 1", titulo: "Funciones Matemáticas", desde: "2027-01-04", hasta: "2027-01-29"},
-      {nombre: "Unidad 2", titulo: "Límites y Continuidad", desde: "2027-02-01", hasta: "2027-02-26"},
-      {nombre: "Unidad 3", titulo: "La derivada", desde: "2027-03-01", hasta: "2027-03-19"},
-      {nombre: "Unidad 4", titulo: "Optimización", desde: "2027-03-22", hasta: "2027-04-16"}
+      {nombre: "Unidad 1", titulo: "Funciones Matemáticas", desde: "2027-01-07", hasta: "2027-02-03"},
+      {nombre: "Unidad 2", titulo: "Límites y Continuidad", desde: "2027-02-04", hasta: "2027-02-24"},
+      {nombre: "Unidad 3", titulo: "La derivada", desde: "2027-02-25", hasta: "2027-03-19"},
+      {nombre: "Unidad 4", titulo: "Optimización", desde: "2027-03-20", hasta: "2027-04-28"}
     ]}
   ];
+  // Un grupo que ya tenga las fechas anteriores del programa (las del 4/ene al 16/abr) pasa a las nuevas al abrir la app.
+  // Solo se cambian las unidades que siguen EXACTAMENTE con la fecha vieja: si el profesor ya movió alguna a mano, se respeta.
+  var FECHAS_VIEJAS_PROGRAMA = {
+    "CONTROLADORES LÓGICOS DE PROGRAMACIÓN": {"Unidad 1": ["2027-01-04", "2027-01-22"], "Unidad 2": ["2027-01-25", "2027-03-05"], "Unidad 3": ["2027-03-08", "2027-04-16"]},
+    "CÁLCULO DIFERENCIAL": {"Unidad 1": ["2027-01-04", "2027-01-29"], "Unidad 2": ["2027-02-01", "2027-02-26"], "Unidad 3": ["2027-03-01", "2027-03-19"], "Unidad 4": ["2027-03-22", "2027-04-16"]}
+  };
+  function corregirFechasViejasDelPrograma(estado){
+    var cambio = false;
+    ((estado && estado.grupos) || []).forEach(function(g){
+      var prog = programaDeMateria(g.materia), viejas = prog && FECHAS_VIEJAS_PROGRAMA[prog.materia];
+      if(!viejas || !Array.isArray(g.unidades)) return;
+      g.unidades.forEach(function(u){
+        var v = viejas[u.nombre], nueva = prog.unidades.find(function(x){ return x.nombre === u.nombre; });
+        if(v && nueva && u.desde === v[0] && u.hasta === v[1]){ u.desde = nueva.desde; u.hasta = nueva.hasta; cambio = true; }
+      });
+    });
+    return cambio;
+  }
+  // La huella de cada grupo cambia, así que la sincronización entre equipos lo manda sola en su siguiente vuelta.
+  try{ if(corregirFechasViejasDelPrograma(state)) localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(eFechas){}
   function programaDeMateria(materia){
     var k = claveTexto(materia || "");
     return k ? (PROGRAMAS_MATERIA.find(function(p){ return p.patron.test(k); }) || null) : null;

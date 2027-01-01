@@ -301,6 +301,14 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-31 22:40 (México) — Fechas del cuatrimestre con el calendario escolar real (Supabase, Windows y APK)
+
+- **Pedido:** el profesor mandó el Calendario Escolar 2026–2027 de UTTECAM; la lectura con IA en la app no lo analizó bien (no se guardó nada; los registros de la función ya no estaban). Con su «Sí», se leyó a mano y se corrigieron días sin clase y fechas de unidades.
+- **Lo que dice el calendario (enero–abril 2027):** 4 a 6 de enero vacaciones; **el cuatrimestre empieza el jueves 7 de enero**; 1 de febrero y 15 de marzo suspensión de labores; 16 a 19 de marzo evaluación docente (sí hay clases); **22 de marzo a 2 de abril vacaciones**; 12 a 23 de abril reincorporaciones (sí hay clases); 28 de abril límite de captura de calificaciones ordinarias (con el remedial de la última unidad); 29 y 30 de abril extraordinarios; 30 de abril fin del cuatrimestre.
+- **Supabase (`dias_sin_clase`):** se agregaron 4–6 de enero («Vacaciones (el cuatrimestre empieza el 7 de enero)») y 22 de marzo a 2 de abril («Vacaciones de Semana Santa»); 1/feb y 15/mar ya estaban.
+- **`app.js` (`PROGRAMAS_MATERIA`):** PLC (martes 2 h, miércoles 3 h, viernes 2 h: 98 h de 105) → Unidad 1 7–27 ene (21 h), Unidad 2 28 ene–10 mar (42 h), Unidad 3 11 mar–28 abr (35 h). Cálculo Diferencial (martes, miércoles y viernes 2 h: 84 h de 90, repartidas en proporción) → Unidad 1 7 ene–3 feb (24 h), Unidad 2 4–24 feb (18 h), Unidad 3 25 feb–19 mar (20 h), Unidad 4 20 mar–28 abr (22 h). `corregirFechasViejasDelPrograma()`: al abrir la app, un grupo que todavía tenga las fechas anteriores (4/ene–16/abr) pasa a las nuevas; las unidades que el profesor movió a mano se respetan; la sincronización entre equipos lo manda sola. (Por ahora no había grupos del ciclo nuevo en Supabase.)
+- **Pruebas:** nueva `fechas_migra_test.js` 4 OK. Se movieron a las fechas reales las pruebas de «Mi horario», calendario, Clases con y sin horario, experiencia y Clases; todas bien en Windows y celular; servidor de Windows bien.
+
 ### 2026-12-30 11:10 (México) — Calendario: lectura más rápida y «Primera clase» antes del cuatrimestre (Supabase, Windows y APK)
 
 - **Reporte (captura del celular):** «La lectura tardó demasiado» al cargar el calendario, y la tarjeta decía «Siguiente: hoy · PLC 12:00–15:00» el 30 de diciembre, en vacaciones.
