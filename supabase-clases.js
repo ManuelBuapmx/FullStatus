@@ -21,6 +21,26 @@
   var CLAVE_BORRADOR = 'fullstatusClasesBorrador_v1';
 
   // Sugerencias de tema por unidad (del plan de la unidad que se armó con el profesor). Se pueden editar al tocarlas.
+  // PRISMAL MESH (31/dic/2026): PLAN DE SESIONES. «¿Y los temas que me dio Gemini?»: el profesor armó con Gemini el tema de
+  // cada una de las 9 sesiones de la Unidad 1 de PLC (21 h: vie 8, mar 12, mié 13, vie 15, mar 19, mié 20, vie 22, mar 26 y
+  // mié 27 de enero, con el calendario escolar y su horario real). Va por número de clase, no por fecha: si un día se cae,
+  // la Clase 4 sigue siendo la de señales digitales y analógicas. Al elegir la sesión, el tema y el tipo se llenan solos
+  // (solo si el tema está vacío o es el que puso el plan: lo que el profesor escribe a mano no se toca).
+  var PLAN_SESIONES = [
+    { patron: /controladores logicos|plc/, unidades: {
+      1: [
+        { t: 'Encuadre, diagnóstico y lógica cableada vs. PLC', tipo: 'teoria' },
+        { t: 'Arquitectura interna del PLC: CPU, fuente, bus, memoria y E/S', tipo: 'teoria' },
+        { t: 'Ciclo de escaneo (scan cycle) y primer contacto con el equipo físico', tipo: 'practica' },
+        { t: 'Señales digitales (0/1) vs. analógicas (0–10 V y 4–20 mA)', tipo: 'teoria' },
+        { t: 'Sensores (NPN/PNP, inductivo, capacitivo) y actuadores', tipo: 'teoria' },
+        { t: 'Taller: pinout real del equipo y criterios de selección de PLC', tipo: 'practica' },
+        { t: 'Cierre de la selección de PLC y entrega del Entregable 1 (reporte técnico)', tipo: 'practica', entregable: 'Entregable 1: reporte técnico' },
+        { t: 'Redes industriales y protocolos (Modbus, PROFINET, EtherNet/IP)', tipo: 'teoria' },
+        { t: 'Acceso web básico, entrega del Entregable 2 (diagrama) y cierre de la Unidad 1', tipo: 'practica', entregable: 'Entregable 2: diagrama' }
+      ]
+    } }
+  ];
   var SUGERENCIAS = [
     { patron: /controladores logicos|plc/, unidades: {
       1: [
@@ -95,7 +115,7 @@
   ];
 
   var est = {
-    materia: '', unidad: 1, tipo: 'teoria', tema: '', notas: '', verNotas: false, sesionSel: '', grupoH: '',
+    materia: '', unidad: 1, tipo: 'teoria', tema: '', temaPlan: '', notas: '', verNotas: false, sesionSel: '', grupoH: '',
     generando: false, inicio: 0, error: '',
     clase: null, meta: null, id: null, guardada: false, modelo: '', ajustes: [],
     verAjuste: false, ajuste: '', guardando: false, verTodas: false,
@@ -215,7 +235,23 @@
     return { motivo: 'ok', texto: '' };
   }
 
+  function planUnidad() {
+    var k = clave(est.materia), p = PLAN_SESIONES.find(function (x) { return x.patron.test(k); });
+    return (p && p.unidades[est.unidad]) || null;
+  }
+  function planDeSesion(s) { var p = planUnidad(); return s && p ? p[s.n - 1] || null : null; }
+  // Llena tema y tipo con el plan de la sesión elegida (si el tema está vacío o es el que había puesto el plan).
+  function aplicarPlan() {
+    var p = planDeSesion(sesionElegida());
+    var auto = !est.tema.trim() || (est.temaPlan && est.tema === est.temaPlan);
+    if (!p) { if (est.temaPlan && est.tema === est.temaPlan) est.tema = ''; est.temaPlan = ''; return; }
+    if (auto && (est.tema !== p.t || est.tipo !== p.tipo)) { est.tema = p.t; est.tipo = p.tipo; est.temaPlan = p.t; guardarBorrador(); }
+    else if (auto) est.temaPlan = p.t;
+  }
+  // Con plan de sesiones, las sugerencias son las clases del plan (todas, con su número); sin plan, las del programa por tipo.
   function sugerencias() {
+    var plan = planUnidad();
+    if (plan) return plan.map(function (x, i) { return { t: x.t, tipo: x.tipo, n: i + 1 }; });
     var k = clave(est.materia), s = SUGERENCIAS.find(function (x) { return x.patron.test(k); });
     var lista = (s && s.unidades[est.unidad]) || [];
     return lista.filter(function (x) { return x.tipo === est.tipo; });
@@ -226,7 +262,7 @@
   function guardarBorrador() {
     try {
       localStorage.setItem(CLAVE_BORRADOR, JSON.stringify({
-        materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, notas: est.notas,
+        materia: est.materia, unidad: est.unidad, tipo: est.tipo, tema: est.tema, temaPlan: est.temaPlan, notas: est.notas,
         clase: est.clase, meta: est.meta, id: est.id, guardada: est.guardada, modelo: est.modelo, ajustes: est.ajustes,
         publicadaEn: est.publicadaEn, publicadaGrupos: est.publicadaGrupos, alumnoGuardado: est.alumnoGuardado, revision: est.revision
       }));
@@ -236,7 +272,7 @@
     try {
       var b = JSON.parse(localStorage.getItem(CLAVE_BORRADOR) || 'null');
       if (!b) return;
-      ['materia', 'tema', 'notas', 'modelo'].forEach(function (k) { if (typeof b[k] === 'string') est[k] = b[k]; });
+      ['materia', 'tema', 'temaPlan', 'notas', 'modelo'].forEach(function (k) { if (typeof b[k] === 'string') est[k] = b[k]; });
       if (b.tipo === 'practica' || b.tipo === 'teoria') est.tipo = b.tipo;
       if (Number(b.unidad) > 0) est.unidad = Number(b.unidad);
       if (b.clase && typeof b.clase === 'object') {
@@ -656,9 +692,9 @@
       // Se ven 4; las demás con «+ N más» (en el celular 12 sugerencias empujaban el botón hasta abajo).
       var elegida = sug.findIndex(function (s) { return clave(s.t) === clave(est.tema); });
       var verTodas = est.verTodas || elegida >= 4 || sug.length <= 5;
-      h += '<div class="cls-sug" aria-label="Sugerencias del plan de la unidad">' + sug.map(function (s, i) {
+      h += '<div class="cls-sug" aria-label="' + (planUnidad() ? 'Plan de sesiones de la unidad' : 'Sugerencias del plan de la unidad') + '">' + sug.map(function (s, i) {
         if (!verTodas && i >= 4) return '';
-        return '<button type="button" class="cls-sug-b' + (i === elegida ? ' act' : '') + '" data-sug="' + i + '">' + esc(s.t) + '</button>';
+        return '<button type="button" class="cls-sug-b' + (i === elegida ? ' act' : '') + '" data-sug="' + i + '">' + (s.n ? '<span class="cls-sug-n">' + s.n + '</span> ' : '') + esc(s.t) + '</button>';
       }).join('') + (verTodas ? '' : '<button type="button" class="cls-sug-mas" data-acc="verTodas">+ ' + (sug.length - 4) + ' más</button>') + '</div>';
     }
     var sElegida = sesionElegida(), horOk = estadoHorario().motivo === 'ok' && !!sElegida;
@@ -703,6 +739,8 @@
     out += '<p class="cls-nota cls-ses-res">' + esc(u.nombre || ('Unidad ' + est.unidad)) + ': ' + ses.length + (ses.length === 1 ? ' clase' : ' clases') + ' en tu horario (' + esc(duracionTxt(total)) + '), del ' + esc(fechaC(ses[0].fecha)) + ' al ' + esc(fechaC(ses[ses.length - 1].fecha)) + '.' + (elegida && elegida.aula ? ' Lugar: ' + esc(elegida.aula) + '.' : '') +
       (preparadas ? ' Preparadas: ' + preparadas + ' de ' + ses.length + '.' : '') +
       (preparadas === ses.length ? ' Ya están todas: si generas otra, queda como otra versión de la clase que elijas.' : '') + '</p>';
+    var pe = planDeSesion(elegida);
+    if (pe) out += '<p class="cls-plan"><span>Plan · Clase ' + elegida.n + '</span> ' + esc(pe.t) + '</p>';
     // 30/dic/2026: sin el calendario escolar, las vacaciones y festivos cuentan como sesiones.
     if (h && h.calendarioCargado && !h.calendarioCargado()) out += '<p class="cls-hor-cal">Todavía no cargas el calendario escolar: si hay vacaciones o festivos en esta unidad, aquí cuentan como clases. <button type="button" class="link-sutil" data-acc="irHorario">Cargar calendario</button></p>';
     return out;
@@ -952,6 +990,7 @@
     var a = document.activeElement, idFoco = a && raiz.contains(a) ? a.id : '', sel = null;
     if (idFoco && typeof a.selectionStart === 'number') { try { sel = [a.selectionStart, a.selectionEnd]; } catch (e) { sel = null; } }
     if (!haySesion()) { raiz.innerHTML = htmlSesion(); return; }
+    if (!est.generando) aplicarPlan();
     raiz.innerHTML = '<div class="cls-grid"><div class="cls-izq">' + htmlFormulario() + htmlMias() + htmlLecciones() + '</div><div class="cls-der" id="clsResultado">' + htmlClase() + '</div></div>';
     if (idFoco) {
       var el = document.getElementById(idFoco);
@@ -966,7 +1005,12 @@
     if (b.hasAttribute('data-tipo')) { est.tipo = b.getAttribute('data-tipo'); est.verTodas = false; guardarBorrador(); pintar(); return; }
     if (b.hasAttribute('data-sug')) {
       var s = sugerencias()[Number(b.getAttribute('data-sug'))];
-      if (s) { est.tema = s.t; est.error = ''; guardarBorrador(); pintar(); }
+      if (s && s.n) {
+        // Tema del plan: se elige su sesión (Clase N) y el tipo que le toca.
+        var ses = sesionesUnidad()[s.n - 1];
+        if (ses) est.sesionSel = ses.clave;
+        est.tema = s.t; est.tipo = s.tipo; est.temaPlan = s.t; est.error = ''; guardarBorrador(); pintar();
+      } else if (s) { est.tema = s.t; est.error = ''; guardarBorrador(); pintar(); }
       return;
     }
     if (b.hasAttribute('data-abrir')) { abrir(b.getAttribute('data-abrir')); return; }

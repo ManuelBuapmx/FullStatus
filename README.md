@@ -301,6 +301,12 @@ Reglas: ver "Reglas de conteo (totales)". Una falta justificada cuenta como asis
 
 ## Historial de cambios
 
+### 2026-12-31 23:05 (México) — Clases: plan de sesiones de la Unidad 1 de PLC (Windows y APK)
+
+- **Pedido:** «¿Y los temas que me dio Gemini?». El profesor armó con Gemini el tema de cada una de las 9 sesiones de la Unidad 1 (21 h). Con el calendario escolar real sus fechas coinciden exactamente con la unidad: vie 8, mar 12, mié 13, vie 15, mar 19, mié 20, vie 22, mar 26 y mié 27 de enero.
+- **Cambio (`supabase-clases.js`, `PLAN_SESIONES`):** 1 Encuadre, diagnóstico y lógica cableada vs. PLC · 2 Arquitectura interna (CPU, fuente, bus, memoria, E/S) · 3 Ciclo de escaneo y primer contacto con el equipo físico (práctica) · 4 Señales digitales vs. analógicas (0–10 V, 4–20 mA) · 5 Sensores NPN/PNP, inductivo, capacitivo y actuadores · 6 Taller: pinout real y criterios de selección de PLC (práctica) · 7 Cierre de la selección y Entregable 1, reporte técnico (práctica) · 8 Redes industriales y protocolos (Modbus, PROFINET, EtherNet/IP) · 9 Acceso web básico, Entregable 2, diagrama, y cierre de la unidad (práctica). Va por número de clase, no por fecha. Al elegir la sesión, el tema y el tipo se llenan solos y se ve «Plan · Clase N …»; lo que el profesor escribe a mano no se reemplaza; si borra el tema, vuelve el del plan. Las sugerencias de esa unidad son las 9 clases numeradas, y tocar una elige también su sesión. Las unidades sin plan (2 y 3, y Cálculo) siguen con las sugerencias del programa. `styles.css`: `.cls-plan`, `.cls-sug-n`.
+- **Pruebas:** nueva `clases_plan_test.js` con el horario real (martes 8–10, miércoles 12–15, viernes 8–10 en R4): 10 OK en Windows y celular. Clases con y sin horario, «Mi horario», calendario, experiencia, Clases, «Para alumnos», revisión, cambio de fechas y servidor de Windows: todo bien.
+
 ### 2026-12-31 22:40 (México) — Fechas del cuatrimestre con el calendario escolar real (Supabase, Windows y APK)
 
 - **Pedido:** el profesor mandó el Calendario Escolar 2026–2027 de UTTECAM; la lectura con IA en la app no lo analizó bien (no se guardó nada; los registros de la función ya no estaban). Con su «Sí», se leyó a mano y se corrigieron días sin clase y fechas de unidades.
